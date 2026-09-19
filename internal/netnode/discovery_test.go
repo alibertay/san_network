@@ -53,6 +53,11 @@ func TestDiscoveryFindsPeersAndPropagatesBlock(t *testing.T) {
 		config.DiscoveryInterval = 0.1
 		config.DiscoveryTTL = 60
 		config.DiscoveryProbe = false
+		// Gossip is best-effort by design: the production node relies on the
+		// periodic peer health loop to catch up when a one-shot BLOCK send is
+		// lost. Use a short interval so a lost delivery cannot stall the test
+		// until the default 30s interval.
+		config.PeerCheckInterval = 0.5
 		return NewNode(config, identity)
 	}
 

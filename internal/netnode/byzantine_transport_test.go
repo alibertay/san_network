@@ -84,10 +84,19 @@ func TestByzantineConnectionChurnAndPartialMessages(t *testing.T) {
 	// Handshake then partial JSON, repeated until the identity is banned; the
 	// node must reject the banned identity afterwards, so stop at the ban.
 	for i := 0; i < 20 && !node.peerKeyBanned(abuser.GetPublicKey()); i++ {
+		before := metricValue(node, "peer_malformed_messages")
 		stream, cleanup := openRawSession(t, ctx, address, abuser)
 		if err := stream.Send(&netproto.Envelope{Payload: []byte(`{"type":"PIN`)}); err != nil {
+			cleanup()
 			t.Fatalf("send partial message: %v", err)
 		}
+		// Keep the session open until the server has scored the malformed
+		// message: closing right after Send races the dispatch goroutine and
+		// can drop the penalty under CPU contention, which made the ban
+		// assertion flaky.
+		waitFor(t, 5*time.Second, "malformed message counted", func() bool {
+			return metricValue(node, "peer_malformed_messages") > before
+		})
 		cleanup()
 	}
 	// Abrupt disconnects before the handshake.

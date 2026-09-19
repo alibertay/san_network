@@ -8,7 +8,11 @@
 # (gcc/make) is required; liblmdb-dev is not needed. The runtime is distroless
 # Debian 12 (glibc + CA certificates) running as the nonroot user.
 
-FROM golang:1.26 AS builder
+# Pin the builder to Debian 12 (bookworm) so the CGO-linked binaries match the
+# glibc of the distroless base-debian12 runtime below. The default golang:1.26
+# tag is Debian 13 (glibc 2.41) and produces binaries that fail at startup with
+# "GLIBC_2.38 not found" on the Debian 12 runtime.
+FROM golang:1.26-bookworm AS builder
 
 ARG VERSION=dev
 ARG COMMIT=unknown
