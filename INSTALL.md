@@ -285,8 +285,9 @@ The Go node is the implementation for a public devnet (the Python tree is the
 frozen reference). Discovery uses DNS seeds + explicit bootstrap addresses +
 a persisted address manager; the same-machine registry is only a fallback.
 Full walkthrough: [README](README.md#public-devnet-on-a-vps) and the
-[public devnet runbook](docs/public-devnet.md) (10-VPS setup, shared CA, DNS
-records, faucet, joiner troubleshooting).
+[public devnet runbook](docs/public-devnet.md) (3 seeds + 7 validators,
+shared CA, DNS records, faucet, joiner troubleshooting); the per-host topology
+is in [docs/public-devnet-topology.md](docs/public-devnet-topology.md).
 
 Public nodes run with `SAN_PUBLIC_DEVNET=1` and a pinned canonical genesis
 (`SAN_GENESIS_FILE=/etc/san/genesis.json`, installed from

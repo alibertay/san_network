@@ -1,5 +1,12 @@
 # Resource limits audit (section 13)
 
+Related reading:
+
+- [DEVNET_CHECKLIST.md](DEVNET_CHECKLIST.md#public-devnet-known-limitations) —
+  the Go-only metrics limitation entry.
+- [benchmarks.md](benchmarks.md) — workload definitions behind these bounds.
+- [gossip.md](gossip.md) — the peer/mempool paths that enforce them.
+
 Every remotely influenced in-memory structure and the cap that bounds it. A
 "metric" column names the counter incremented when the limit rejects work
 (Go-only counters are appended after the Python-parity `/metrics` prefix and

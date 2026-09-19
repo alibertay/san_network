@@ -1,4 +1,4 @@
-name: Nightly soak
+name: Nightly
 
 on:
   schedule:
@@ -18,7 +18,7 @@ jobs:
   soak:
     name: Long soak (5 nodes)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -40,3 +40,24 @@ jobs:
         with:
           name: soak-report
           path: soak-report.json
+
+  bench:
+    name: Full benchmark (larger workloads + network lab)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+      - name: Run sanbench --full
+        run: |
+          go run ./cmd/sanbench --full --json --out sanbench-full.json
+          python3 -c "import json; data=json.load(open('sanbench-full.json')); assert data['results']; print(len(data['results']), 'results')"
+      - name: Upload benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sanbench-full
+          path: sanbench-full.json

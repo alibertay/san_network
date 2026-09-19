@@ -359,6 +359,8 @@ func (n *Node) refreshPeerSelection() {
 	n.mu.Lock()
 	pool := append([]map[string]any{}, n.PEERS...)
 	n.mu.Unlock()
+	// #nosec G404 -- peer-selection jitter only; no security decision depends
+	// on this shuffle (proposer/controller selection is hash-derived).
 	rand.Shuffle(len(pool), func(i, j int) { pool[i], pool[j] = pool[j], pool[i] })
 
 	var incoming, outgoing map[string]any

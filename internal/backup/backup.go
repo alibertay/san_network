@@ -207,11 +207,11 @@ func copyFile(source, destination string, mode os.FileMode) (string, error) {
 	hasher := sha256.New()
 	writer := io.MultiWriter(output, hasher)
 	if _, err := io.Copy(writer, input); err != nil {
-		output.Close()
+		_ = output.Close()
 		return "", fmt.Errorf("backup: copy %s: %w", source, err)
 	}
 	if err := output.Sync(); err != nil {
-		output.Close()
+		_ = output.Close()
 		return "", fmt.Errorf("backup: sync %s: %w", destination, err)
 	}
 	if err := output.Close(); err != nil {

@@ -207,9 +207,12 @@ func childExecutable(dataDir string) (string, error) {
 		return "", err
 	}
 	temp := target + ".tmp"
+	// #nosec G302 G306 G703 -- staging an executable copy of this binary inside
+	// the operator-selected data directory; 0755 is the intended mode.
 	if err := os.WriteFile(temp, data, 0o755); err != nil {
 		return "", err
 	}
+	// #nosec G302 -- see above: executable mode for the staged node binary.
 	if err := os.Chmod(temp, 0o755); err != nil {
 		return "", err
 	}

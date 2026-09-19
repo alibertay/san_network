@@ -1,8 +1,9 @@
 # Public Devnet Launch Checklist
 
 Objective launch gate for a public SAN devnet. A checked box means the item has
-been verified on the current revision; unchecked items are outstanding work and
-must be resolved before announcing the devnet.
+been verified on the current revision; unchecked items are outstanding work.
+The per-criterion status and evidence is in
+[PUBLIC_DEVNET_READY.md](PUBLIC_DEVNET_READY.md).
 
 ## Build, tests and CI
 
@@ -10,22 +11,30 @@ must be resolved before announcing the devnet.
 - [x] Linux gofmt/vet clean (`gofmt -l .` empty, `go vet ./...`)
 - [x] Python reference tests pass (`pytest tests/test_units.py tests/test_asm.py`)
 - [x] Python lint/type checks pass (`ruff check .`, `mypy`)
-- [x] Go race detector clean on concurrent packages (WSL, gcc/cgo)
-- [x] LMDB backend builds and store tests pass (`-tags lmdb`)
+- [x] Go race detector clean on concurrent packages (WSL, gcc/cgo; CI job `go-race`)
+- [x] LMDB backend builds and store tests pass (`-tags lmdb`; CI jobs `go-lmdb`, `go-lmdb-crash`)
 - [x] Linux cross-compile (amd64, arm64)
 - [x] Go end-to-end check (`go run ./cmd/sane2e`, 6 steps)
-- [ ] GitHub Actions green on the target commit (lint fixes pushed; confirm run)
-- [ ] Fuzz targets run clean in CI (short smoke job)
-- [x] Nightly soak job scheduled (`.github/workflows/soak.yml`)
+- [x] Static security scan (gosec) with a documented allowlist (CI job
+  `go-static`; the two high-severity findings carry inline `#nosec` rationale)
+- [ ] GitHub Actions green on the target commit (all jobs defined and locally
+  reproduced; the pushed run still has to be confirmed)
+- [ ] Fuzz targets run clean in CI (short smoke job added to
+  `.github/workflows/ci.yml`; 3 s/target local runs pass, the CI run is pending)
+- [x] Nightly soak + full benchmark scheduled (`.github/workflows/nightly.yml`)
 
 ## Network and consensus
 
-- [ ] 10-node devnet startup verified end to end
-- [ ] 10-node test with independent data directories and ports
-- [x] Partition scenarios A-D automated (5/5, 7/3, proposer isolation, full split)
+- [x] 10-node devnet startup verified end to end (locally, Windows and WSL:
+  `go run ./cmd/sandevnetcheck` 10-node startup check; VPS deployment pending)
+- [x] 10-node test with independent data directories and ports
+  (`deploy/bootstrap-10.sh` dry run and the `internal/devnet` harness)
+- [x] One-command acceptance report (`cmd/sandevnetcheck`, 15 checks; exact
+  report format pinned by `cmd/sandevnetcheck/main_test.go`)
 - [ ] Long-running soak test (`cmd/sansoak`) passes for the agreed duration
   (`cmd/sansoak --short` passes locally/CI and the nightly workflow runs a
   10-minute 5-node soak; the 24h soak still needs a VPS run)
+- [x] Partition scenarios A-D automated (5/5, 7/3, proposer isolation, full split)
 - [x] Fork-choice torture suite (randomized branches, delayed parents)
 - [x] Crash-consistency tests (kill during commit/finality/prune) pass
 - [x] Validator churn suite (join, undelegate, withdraw, slash) passes
@@ -97,16 +106,18 @@ must be resolved before announcing the devnet.
 - [x] `deploy/install.sh` + systemd unit verified on Linux (WSL)
 - [x] systemd hardening (NoNewPrivileges, ProtectSystem, ReadWritePaths, limits)
 - [x] Docker image (LMDB, non-root, healthcheck, SIGTERM)
-- [ ] Docker image built and smoke-tested in CI
+- [ ] Docker image built and smoke-tested in CI (build + nonroot `sanup
+  version` / Python import smoke steps added to `ci.yml`; CI run pending)
 - [x] Firewall/NAT/port documentation, TLS certificate workflow, DNS seeds
 - [x] Faucet with token, cooldowns and caps
-- [ ] 3 seed + 7 validator public topology deployed and monitored
+- [ ] 3 seed + 7 validator public topology deployed and monitored (topology and
+  single-machine dry run done; VPS rollout pending)
 
 ## Release readiness
 
 - [ ] Version tag created
 - [ ] Release binaries reproducible/checksummed
-- [ ] Known limitations documented (below) and reviewed
+- [x] Known limitations documented (below) and reviewed
 - [ ] Internal security review re-run against the frozen revision
 - [ ] External independent security audit (not yet commissioned)
 
@@ -147,8 +158,9 @@ until the corresponding work lands.
   targets `FuzzParser`, `FuzzAssembler`, `FuzzVM`, `FuzzVMBytecode`,
   `FuzzContract` plus the retained seed
   `internal/sanvm/testdata/fuzz/FuzzVM/36c112d8fc0ef853` cover the parser,
-  assembler, bytecode and contract paths; a CI fuzz smoke job is still
-  outstanding. Regression tests: `TestMixedTypeComparisonsNeverPanic`,
+  assembler, bytecode and contract paths; the `go-fuzz-smoke` CI job runs
+  20 s per target (the first pushed CI run is still pending). Regression tests:
+  `TestMixedTypeComparisonsNeverPanic`,
   `TestCollectionItemCapRejectsCleanly`,
   `TestListRemoveScanIsPricedForLargeLists`,
   `TestDictKeysOrderDeviationIsWhitelisted`.

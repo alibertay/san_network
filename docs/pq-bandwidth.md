@@ -1,5 +1,11 @@
 # Post-quantum bandwidth analysis
 
+Related reading:
+
+- [benchmarks.md](benchmarks.md) — methodology and hardware behind the sizes.
+- [gossip.md](gossip.md) — the flood/batch wire rules being modelled.
+- [PUBLIC_DEVNET_READY.md](PUBLIC_DEVNET_READY.md) — known limitation entry.
+
 Every SAN transaction, vote and peer record carries ML-DSA-44 material. This
 document quantifies what that means for a public devnet, using sizes measured
 by `cmd/sanbench` (`bench.Sizes()`) and the wire rules of the Go node. Raw

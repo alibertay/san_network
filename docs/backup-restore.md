@@ -1,5 +1,14 @@
 # Backup, restore and resynchronization
 
+Related reading:
+
+- [public-devnet-topology.md](public-devnet-topology.md) — backup schedule for
+  the 10-node topology.
+- [secrets.md](secrets.md) — the identity key is the only irreplaceable file.
+- [storage-migration.md](storage-migration.md) — back up before schema
+  upgrades.
+- [rolling-upgrade.md](rolling-upgrade.md) — stop/wait/restart discipline.
+
 Section 23 runbook for SAN node data. The goal: an operator can produce a
 verified backup, restore it into a fresh data directory, and validate the
 restored database, with peer resynchronization documented as the fallback.

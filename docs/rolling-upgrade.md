@@ -1,5 +1,12 @@
 # Rolling upgrade procedure
 
+Related reading:
+
+- [protocol.md](protocol.md) — the compatibility gates in detail.
+- [public-devnet-topology.md](public-devnet-topology.md) — the 10-node order.
+- [backup-restore.md](backup-restore.md) — backup before each node restart.
+- [storage-migration.md](storage-migration.md) — schema-version policy.
+
 This document defines how a running SAN devnet moves from version X to X+1
 one node at a time. It covers: protocol compatibility gates, the operator
 steps for a 10-node network, verification at each step, and the exact

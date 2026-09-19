@@ -168,6 +168,8 @@ func (identity *NodeIdentity) Save(path string) error {
 		text := hex.EncodeToString(identity.PublicKey)
 		payload.PublicKey = &text
 	}
+	// #nosec G117 -- the node identity file is the intended 0600 home of the
+	// private key; it is never logged or exposed over the network.
 	data, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return err

@@ -8,6 +8,7 @@ jobs:
   test:
     name: Lint and unit tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -29,6 +30,7 @@ jobs:
     name: End-to-end smoke suites
     runs-on: ubuntu-latest
     needs: test
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -43,6 +45,7 @@ jobs:
   go-test:
     name: Go format, vet and unit tests
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -62,9 +65,98 @@ jobs:
       - name: Unit tests
         run: go test ./... -count=1
 
+  go-race:
+    name: Go race detector
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+      # -race needs cgo; the ubuntu runner ships gcc.
+      - name: Race tests (netnode, ledger, api, sdk)
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race ./internal/netnode ./internal/ledger ./internal/api ./internal/sdk -count=1
+
+  go-static:
+    name: go vet and gosec
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+      - name: Vet
+        run: go vet ./...
+      - name: gosec (static security scan)
+        # Reviewed allowlist for the public devnet codebase. The two
+        # high-severity findings (G402 "devnet self-signed fallback" in
+        # internal/netnode/node.go and G703 "staged node binary path" in
+        # cmd/sanup/state.go) carry inline #nosec annotations with rationale,
+        # so they are not excluded here and a regression elsewhere still fails.
+        #
+        #   G103 unsafe in generated protobuf (internal/netproto/p2p.pb.go)
+        #   G115 integer narrowing in metrics/proto counters (values bounded
+        #        by construction, reviewed; no overflow path into consensus)
+        #   G204 variable command execution: the devnet launcher stages and
+        #        re-executes its own binary and test harnesses run `go`
+        #   G301/G302/G306 file/dir modes in tools and tests (0755 dirs,
+        #        0755 staged executable, 0644 JSON reports); secrets are
+        #        written 0600 into 0700 dirs and covered by
+        #        TestSecretFileAndDirectoryPermissions
+        #   G304 file paths selected by the operator (--data-dir/--key-file)
+        #   G705 false positive: responses are application/json and the
+        #        canonical encoder never emits HTML
+        run: |
+          go run github.com/securego/gosec/v2/cmd/gosec@latest -quiet \
+            -exclude=G103,G115,G204,G301,G302,G304,G306,G705 ./...
+
+  go-fuzz-smoke:
+    name: Fuzz smoke (SANVM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+      - name: Fuzz parser, assembler, bytecode, VM and contracts
+        run: |
+          for target in FuzzParser FuzzAssembler FuzzVMBytecode FuzzVM FuzzContract; do
+            echo "== $target =="
+            go test ./internal/sanvm -run '^$' -fuzz "^${target}$" -fuzztime 20s
+          done
+
+  go-e2e:
+    name: Go end-to-end and partition suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+      - name: End-to-end devnet (3 nodes, transfers, SANRC20, contracts, stake)
+        run: go run ./cmd/sane2e
+      - name: Partition recovery and wide-area restart suites
+        run: go test ./internal/netnode -run 'TestPartition|TestWideArea' -count=1
+      - name: Ten-node startup acceptance (quick profile)
+        # Runs the same acceptance command operators use, with the long soak,
+        # sane2e and LMDB checks skipped; the 10-node startup and per-suite
+        # checks still run, and the report must end in RESULT: PASS.
+        run: go run ./cmd/sandevnetcheck --quick
+
   go-lmdb:
     name: Go LMDB backend (cgo)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -86,9 +178,31 @@ jobs:
           CGO_ENABLED: "1"
         run: go test -tags lmdb ./internal/ledger/store/ -count=1
 
+  go-lmdb-crash:
+    name: LMDB crash consistency
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+      - name: Install C toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential
+      # The SIGKILL/process-kill harness (TestLMDBProcessKillConsistency) plus
+      # the store and schema suites; Linux only (needs cgo and process kill).
+      - name: LMDB ledger suite (crash, schema, persistence)
+        env:
+          CGO_ENABLED: "1"
+        run: go test -tags lmdb ./internal/ledger/... -count=1
+
   go-tools:
     name: Soak and benchmark tooling
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -113,8 +227,9 @@ jobs:
           path: sanbench-smoke.json
 
   docker:
-    name: Docker builds
+    name: Docker builds and smoke
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Build Python image
@@ -124,3 +239,7 @@ jobs:
       # distroless and runs as nonroot).
       - name: Build Go image
         run: docker build -f deploy/Dockerfile -t san-network-go:ci .
+      - name: Smoke-test the Python image
+        run: docker run --rm san-network:ci python -c "import app.main; print('import OK')"
+      - name: Smoke-test the Go image (version, nonroot)
+        run: docker run --rm --entrypoint /usr/local/bin/sanup san-network-go:ci version

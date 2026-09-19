@@ -97,6 +97,21 @@ high-level **PENA** language.
 - [docs/gossip.md](docs/gossip.md) — the P2P layer: signed peer records,
   health checks, controller/peer selection, every session message type,
   gossip propagation, chain sync and hardening.
+- [docs/protocol.md](docs/protocol.md) — HELLO handshake, version/genesis gates
+  and the mixed Go/Python policy ([docs/interop.md](docs/interop.md)).
+- [docs/public-devnet.md](docs/public-devnet.md) — operator/joiner runbook;
+  [docs/public-devnet-topology.md](docs/public-devnet-topology.md) — the
+  3-seed + 7-validator topology with per-host commands.
+- [docs/PUBLIC_DEVNET_READY.md](docs/PUBLIC_DEVNET_READY.md) and
+  [docs/DEVNET_CHECKLIST.md](docs/DEVNET_CHECKLIST.md) — readiness report,
+  launch gate and known limitations.
+- [docs/secrets.md](docs/secrets.md), [docs/backup-restore.md](docs/backup-restore.md),
+  [docs/rolling-upgrade.md](docs/rolling-upgrade.md),
+  [docs/storage-migration.md](docs/storage-migration.md) — operations.
+- [docs/benchmarks.md](docs/benchmarks.md),
+  [docs/pq-bandwidth.md](docs/pq-bandwidth.md),
+  [docs/resource-limits.md](docs/resource-limits.md) — measured performance,
+  post-quantum bandwidth model and per-structure bounds.
 - [GO_MIGRATION.md](GO_MIGRATION.md) — the Go/Python package map, parity
   fixtures and the Go build/test workflow.
 
@@ -173,7 +188,7 @@ fallback only and can be disabled with `--no-registry`.
 Defaults: data dir `data/go-node`, API/P2P/peer/controller ports
 8000/8765/8770/8769 (auto-incremented when busy), in-memory database,
 unbonding 0, min stake 0, block reward 2 SAN and a 10 000 SAN dev genesis
-allocation for the wallet. `--seed true|false|auto` controls founder/joiner
+allocation for the wallet. `--seed=true|false|auto` controls founder/joiner
 mode (auto is the default), `--key-file` overrides the key path, and `--json`
 prints `--status` as JSON. Staking is signed by the node key, so `--wallet`
 must be the key file address (on mismatch the launcher shows the correct
@@ -661,6 +676,7 @@ gofmt -l .                         # must print nothing
 go vet ./...
 go test ./... -count=1             # Go unit + parity + discovery tests
 go run ./cmd/sane2e                # Go end-to-end devnet check (exits non-zero on failure)
+go run ./cmd/sandevnetcheck        # public-devnet acceptance report (15 checks)
 
 go run ./cmd/sanup --wallet 0xYourAddress --stake 100
 go run ./cmd/sannode --address 0xYourRewardAddress  # = scripts/run_node.py
@@ -687,7 +703,11 @@ same-machine `~/.san/peers.json` registry is only a fallback.
 
 The full step-by-step operator/joiner runbook (shared CA, DNS records, ports,
 systemd, faucet, joiner troubleshooting) lives in
-**[docs/public-devnet.md](docs/public-devnet.md)**.
+**[docs/public-devnet.md](docs/public-devnet.md)**; the 3-seed + 7-validator
+topology with per-host commands is
+**[docs/public-devnet-topology.md](docs/public-devnet-topology.md)**, and the
+current readiness status is
+**[docs/PUBLIC_DEVNET_READY.md](docs/PUBLIC_DEVNET_READY.md)**.
 
 ### Canonical genesis and the public profile
 

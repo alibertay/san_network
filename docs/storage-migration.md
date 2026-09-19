@@ -1,5 +1,11 @@
 # Storage and protocol schema migration policy
 
+Related reading:
+
+- [backup-restore.md](backup-restore.md) — mandatory backup before an upgrade.
+- [protocol.md](protocol.md) — the wire-schema version gate.
+- [rolling-upgrade.md](rolling-upgrade.md) — the operator procedure.
+
 This document is the section 22 policy for SAN node databases and wire
 schemas: what is versioned, how a node behaves when it meets a newer schema,
 the supported upgrade path, and the backup-before-upgrade rule.

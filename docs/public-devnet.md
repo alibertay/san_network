@@ -1,14 +1,26 @@
 # Public devnet runbook
 
-This is the operator and joiner runbook for a public SAN devnet: 10 seed VPSs
-run by the operator, then strangers join with their own nodes. It assumes the
-Go node (`cmd/sanup`, `cmd/sannode`, `cmd/sancli`) and the `deploy/` artifacts.
+This is the operator and joiner runbook for a public SAN devnet: three seed
+VPSs and seven validator VPSs run by the operator, then strangers join with
+their own nodes. It assumes the Go node (`cmd/sanup`, `cmd/sannode`,
+`cmd/sancli`) and the `deploy/` artifacts.
 
 Related reading:
 
+- [public-devnet-topology.md](public-devnet-topology.md) — the 3-seed +
+  7-validator topology: per-host roles, DNS records, commands and the
+  single-machine dry run.
+- [PUBLIC_DEVNET_READY.md](PUBLIC_DEVNET_READY.md) — current readiness status
+  and Definition-of-Done table.
+- [DEVNET_CHECKLIST.md](DEVNET_CHECKLIST.md) — launch gate and known
+  limitations.
 - [README](../README.md#public-devnet-on-a-vps) — quick reference.
 - [INSTALL.md](../INSTALL.md#11-public-devnet-on-a-vps-go) — installer details.
 - [docs/gossip.md](gossip.md) — discovery, addrman, DNS seeds, ports.
+- [docs/protocol.md](protocol.md) — handshake and version gates.
+- [docs/secrets.md](secrets.md) — key, token and CA handling.
+- [docs/backup-restore.md](backup-restore.md) and
+  [docs/rolling-upgrade.md](rolling-upgrade.md) — operations.
 - [docs/security-review.md](security-review.md) — residual risks.
 
 Contents:
@@ -37,18 +49,20 @@ Ten VPSs (2 vCPU / 4 GB / 40 GB is plenty for a devnet) with a public IPv4
 3. **Install the node on every machine** with the one-command installer. Use
    `--no-cert` on a public devnet: the installer's default certificate flow
    creates a fresh CA per machine, which is only right for a single-host test.
-   `--no-systemd` keeps the service stopped until the certificates are in
-   place:
+   The installer starts `san-node` once (without TLS); after the certificates
+   are copied below, re-run the installer (idempotent) or add the `SAN_TLS_*`
+   lines to `/etc/san/san.env` and restart:
 
    ```bash
    git clone <repo> san_network && cd san_network
-   sudo bash deploy/install.sh --no-cert --no-systemd --advertise-host seed1.example.com
+   sudo bash deploy/install.sh --no-cert --advertise-host seed1.example.com
    sudo install -d -m 0750 /etc/san/certs
    sudo install -m 0644 ca.crt /etc/san/certs/ca.crt
    sudo install -m 0644 node.crt /etc/san/certs/node.crt
    sudo install -m 0600 node.key /etc/san/certs/node.key
    sudo chown -R san:san /etc/san/certs
-   sudo systemctl enable --now san-node
+   sudo bash deploy/install.sh --no-cert --advertise-host seed1.example.com   # enables TLS in san.env
+   sudo systemctl restart san-node
    ```
 
    The first seed founds the chain (`SAN_SEED=true`, or leave `auto` so the
@@ -318,7 +332,7 @@ only what you are willing to give away, and watch `san_balance`-style alerts.
 3. **Start the node** with the seed list, your public host and TLS:
 
    ```bash
-   sanup --seed false \
+   sanup --seed=false \
        --host 0.0.0.0 --api-host 127.0.0.1 \
        --advertise-host mynode.example.com \
        --seeds seed.example.com \

@@ -134,7 +134,7 @@ read/verify the other entries while they run. Start a second node with
 its genesis and joins the same chain. The discovery loop also probes the
 default local REST (8000-8010) and peer (8770-8780) port ranges so plain
 `sannode` processes are found too. `--bootstrap host:api_port` still takes
-priority, `--seed true|false|auto` overrides founder/joiner detection, and
+priority, `--seed=true|false|auto` overrides founder/joiner detection, and
 stopping a node removes its registry entry.
 
 `go run ./cmd/sane2e` is the test-only end-to-end check (all Go): it starts
@@ -176,7 +176,7 @@ python tools/parity_fixtures.py
 - `deploy/san.env.example` — documented `SAN_*` template (host/ports,
   advertise host, DNS seeds, TLS paths, API host/token, faucet limits, LMDB
   path, limits).
-- `docs/public-devnet.md` — operator/joiner runbook: 10-VPS setup, shared CA
+- `docs/public-devnet.md` — operator/joiner runbook: 3-seed + 7-validator setup, shared CA
   signing, DNS seed records, ports/firewall, systemd/monitoring, publishing
   the seed list and the faucet.
 - `deploy/san-node.service` — hardened unit running `sanup --foreground` as

@@ -400,7 +400,7 @@ func OpenSession(ctx context.Context, node NodeTransport, peer map[string]any, p
 	client := netproto.NewP2PClient(connection)
 	stream, err := client.Session(ctx)
 	if err != nil {
-		connection.Close()
+		_ = connection.Close()
 		return nil, &PeerConnectionError{Message: fmt.Sprintf("%s: not reachable (%v)", address, err)}
 	}
 
@@ -481,7 +481,7 @@ func OpenSession(ctx context.Context, node NodeTransport, peer map[string]any, p
 		if !stuck {
 			_ = stream.CloseSend()
 		}
-		connection.Close()
+		_ = connection.Close()
 		select {
 		case <-senderDone:
 		case <-time.After(time.Second):

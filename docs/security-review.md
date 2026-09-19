@@ -306,7 +306,9 @@ Changes since the previous pass:
   `cmd/sanup/faucet_test.go` (cert flags/reuse and CLI flag parsing), and
   `cmd/sane2e` step 5 funds a fresh wallet through the CLI, confirms the
   balance and re-verifies the transaction.
-- **Runbook.** `docs/public-devnet.md` covers the 10-VPS operator flow, the
+- **Runbook.** `docs/public-devnet.md` covers the 3-seed + 7-validator operator
+  flow ([public-devnet-topology.md](public-devnet-topology.md) has the per-host
+  commands), the
   shared CA, DNS seeds and the port/firewall table, systemd/monitoring,
   publishing the seed list, the faucet, the joiner flow (genesis adoption,
   NAT, mismatch handling, phase-1 plaintext trade-off) and the resulting

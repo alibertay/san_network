@@ -1,5 +1,13 @@
 # SAN Network benchmarks
 
+Related reading:
+
+- [pq-bandwidth.md](pq-bandwidth.md) — the bandwidth model built from these
+  measured sizes.
+- [PUBLIC_DEVNET_READY.md](PUBLIC_DEVNET_READY.md) — reference numbers and the
+  nightly `sanbench --full` workflow.
+- [resource-limits.md](resource-limits.md) — the caps that bound each workload.
+
 `cmd/sanbench` measures the Go implementation (`cmd/sannode`) and prints a
 human table or machine-readable JSON. Raw TPS numbers are meaningless without
 methodology: this document defines what is measured, how, on which hardware,

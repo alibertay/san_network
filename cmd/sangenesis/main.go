@@ -1,6 +1,8 @@
 // Command sangenesis is the Go port of scripts/genesis_bootstrap.py: it
-// generates the node identities for a brand-new SAN devnet first, prints the
+// generates the node identities for a brand-new SAN devnet, prints the
 // shared SAN_GENESIS_ALLOCATION string and the commands to start each node.
+// With --check it also verifies a canonical genesis file and prints the
+// chain id and fingerprint operators must distribute with it.
 package main
 
 import (
@@ -12,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/alibertay/san_network/internal/genesis"
 	"github.com/alibertay/san_network/internal/ledger"
 )
 
@@ -26,6 +29,9 @@ options:
   --amount AMOUNT      SAN premined to every node (default 1000000)
   --api-port PORT      first API port (default 8000)
   --write-env          write devnet.env files
+
+  --check              validate --in and print its chain id and fingerprint
+  --in FILE            canonical genesis JSON file (with --check)
 `
 
 func main() {
@@ -42,11 +48,26 @@ func run(argv []string, stdout, stderr *os.File) int {
 	amount := flags.String("amount", "1000000", "")
 	apiPort := flags.Int("api-port", 8000, "")
 	writeEnv := flags.Bool("write-env", false, "")
+	check := flags.Bool("check", false, "")
+	inFile := flags.String("in", "", "")
 	if err := flags.Parse(argv); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
+	}
+	if *check || strings.TrimSpace(*inFile) != "" {
+		if strings.TrimSpace(*inFile) == "" {
+			fmt.Fprintln(stderr, "--check requires --in FILE (the canonical genesis file)")
+			return 2
+		}
+		spec, err := genesis.Load(*inFile)
+		if err != nil {
+			fmt.Fprintf(stderr, "sangenesis: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "chain_id=%s fingerprint=%s\n", spec.ChainID, spec.Fingerprint)
+		return 0
 	}
 	if *count < 1 {
 		fmt.Fprintln(stderr, "--count must be at least 1")

@@ -1,5 +1,14 @@
 # Go/Python interoperability policy and harness
 
+Related reading:
+
+- [protocol.md](protocol.md) — HELLO fields, version gates and the legacy
+  handshake window.
+- [public-devnet.md](public-devnet.md) — public nodes run protocol 3 only.
+- [DEVNET_CHECKLIST.md](DEVNET_CHECKLIST.md#public-devnet-known-limitations) —
+  the mixed-implementation policy entry and its known asymmetry.
+- [GO_MIGRATION.md](../GO_MIGRATION.md) — package map and parity fixtures.
+
 ## Policy
 
 * The **Go node is the canonical protocol implementation** (`internal/netnode`,

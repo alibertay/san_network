@@ -77,6 +77,8 @@ func (c *SanClient) SetToken(token string) *SanClient {
 // empty caFile uses the system trust store; insecureSkipVerify is meant for
 // the launcher talking to its own self-signed devnet node.
 func (c *SanClient) SetTLS(caFile string, insecureSkipVerify bool) error {
+	// #nosec G402 -- caller-controlled devnet option; the launcher passes true
+	// only for the node's own self-signed certificate.
 	config := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: insecureSkipVerify}
 	if strings.TrimSpace(caFile) != "" {
 		pem, err := os.ReadFile(caFile)

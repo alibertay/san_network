@@ -1464,6 +1464,8 @@ func (n *Node) DiscoverPeers(bootstrapNode string) []any {
 	}
 	client := &http.Client{Timeout: 5 * time.Second}
 	if strings.HasPrefix(baseURL, "https://") {
+		// #nosec G402 -- devnet fallback: verification is skipped only until a
+		// usable SAN_TLS_CA bundle is loaded below (self-signed single-host devnet).
 		tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}
 		if n.config.TLSCA != nil {
 			if pem, err := os.ReadFile(*n.config.TLSCA); err == nil {
