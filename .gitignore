@@ -27,3 +27,6 @@ devnet-keys/
 # Go build outputs (scripts rebuild them on demand)
 bin/
 *.exe
+
+# Internal planning documents are not part of the repository
+plan/
