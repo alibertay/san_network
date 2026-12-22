@@ -6,13 +6,16 @@ import "fmt"
 type activityKind string
 
 const (
-	activityTransfer   activityKind = "transfer"
-	activitySANRC20    activityKind = "sanrc20_transfer"
-	activityKVWrite    activityKind = "kv_set_get"
-	activityStake      activityKind = "stake"
-	activityRead       activityKind = "read"
-	activityGovernance activityKind = "governance"
-	activityChurn      activityKind = "churn_restart"
+	activityTransfer        activityKind = "transfer"
+	activitySANRC20         activityKind = "sanrc20_transfer"
+	activitySANRC721        activityKind = "sanrc721_transfer"
+	activitySANRC721Invalid activityKind = "sanrc721_rejected"
+	activityAMM             activityKind = "amm"
+	activityKVWrite         activityKind = "kv_set_get"
+	activityStake           activityKind = "stake"
+	activityRead            activityKind = "read"
+	activityGovernance      activityKind = "governance"
+	activityChurn           activityKind = "churn_restart"
 )
 
 // activitySpec describes one category's scheduling policy.
@@ -27,6 +30,9 @@ type activitySpec struct {
 var activityCatalog = []activitySpec{
 	{kind: activityTransfer},
 	{kind: activitySANRC20},
+	{kind: activitySANRC721},
+	{kind: activitySANRC721Invalid},
+	{kind: activityAMM},
 	{kind: activityKVWrite},
 	{kind: activityStake},
 	{kind: activityRead},
@@ -122,24 +128,50 @@ func (scheduler *activityScheduler) shuffledRound() []activityKind {
 }
 
 // activityStats is the per-category accounting requested for coverage checks.
+// Selected is the scheduler's attempt count; Eligible counts attempts that
+// actually ran against the chain; Submitted counts submitted transactions;
+// Verified counts outcomes checked via receipt or state query; ExpectedRejected
+// counts intentional invalid transactions that followed the specified error
+// contract; Rejected counts unexpected failures and Ineligible counts
+// legitimate precondition misses.
 type activityStats struct {
-	Selected    int64  `json:"selected"`
-	Eligible    int64  `json:"eligible"`
-	Succeeded   int64  `json:"succeeded"`
-	Rejected    int64  `json:"rejected"`
-	Ineligible  int64  `json:"ineligible"`
-	LastOutcome string `json:"last_outcome,omitempty"`
-	LastDetail  string `json:"last_detail,omitempty"`
+	Selected         int64  `json:"selected"`
+	Eligible         int64  `json:"eligible"`
+	Submitted        int64  `json:"submitted"`
+	Verified         int64  `json:"verified"`
+	Succeeded        int64  `json:"succeeded"`
+	ExpectedRejected int64  `json:"expected_rejected"`
+	Rejected         int64  `json:"unexpected_failed"`
+	Ineligible       int64  `json:"ineligible"`
+	LastOutcome      string `json:"last_outcome,omitempty"`
+	LastDetail       string `json:"last_detail,omitempty"`
 }
 
 type activityResult struct {
-	eligible bool
-	detail   string
-	err      error
+	eligible         bool
+	detail           string
+	err              error
+	submitted        int64
+	verified         bool
+	expectedRejected bool
 }
 
 func activitySuccess(detail string) activityResult {
 	return activityResult{eligible: true, detail: detail}
+}
+
+func activitySuccessVerified(detail string, submitted int64) activityResult {
+	return activityResult{eligible: true, detail: detail, submitted: submitted, verified: true}
+}
+
+func activityExpectedRejection(detail string, submitted int64) activityResult {
+	return activityResult{
+		eligible:         true,
+		detail:           detail,
+		submitted:        submitted,
+		verified:         true,
+		expectedRejected: true,
+	}
 }
 
 func activityFailure(err error) activityResult {
@@ -156,6 +188,12 @@ func (s *soakState) runActivity(kind activityKind) activityResult {
 		return s.actionTransfer()
 	case activitySANRC20:
 		return s.actionSANRC20()
+	case activitySANRC721:
+		return s.actionSANRC721()
+	case activitySANRC721Invalid:
+		return s.actionSANRC721Invalid()
+	case activityAMM:
+		return s.actionAMM()
 	case activityKVWrite:
 		return s.actionKVWrite()
 	case activityStake:
@@ -192,17 +230,31 @@ func (s *soakState) recordActivity(cycle int64, round int, kind activityKind, re
 		outcome = "ineligible"
 	case result.err != nil:
 		stats.Eligible++
+		stats.Submitted += result.submitted
 		stats.Rejected++
 		s.activityErrors++
-		outcome = "error"
+		outcome = "unexpected_failed"
 		detail = result.err.Error()
+	case result.expectedRejected:
+		stats.Eligible++
+		stats.Submitted += result.submitted
+		if result.verified {
+			stats.Verified++
+		}
+		stats.ExpectedRejected++
+		s.activityOK++
+		outcome = "expected_rejected"
 	default:
 		stats.Eligible++
+		stats.Submitted += result.submitted
+		if result.verified {
+			stats.Verified++
+		}
 		stats.Succeeded++
 		s.activityOK++
 	}
 	stats.LastOutcome = outcome
 	stats.LastDetail = detail
-	s.runner.logf("activity seed=%d cycle=%d round=%d op=%s eligibility=%s outcome=%s detail=%q",
-		s.runner.seed, cycle, round, kind, eligibility, outcome, detail)
+	s.runner.logf("activity seed=%d cycle=%d round=%d op=%s eligibility=%s outcome=%s submitted=%d detail=%q",
+		s.runner.seed, cycle, round, kind, eligibility, outcome, result.submitted, detail)
 }

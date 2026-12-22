@@ -51,6 +51,8 @@ type soakState struct {
 	rng           *deterministicRNG
 	scheduler     *activityScheduler
 	activityStats map[activityKind]*activityStats
+	nextTokenID   int64
+	ammPhase      int
 }
 
 func newSoakState(harness *devnet.Harness, runner *runner) (*soakState, error) {
@@ -64,6 +66,7 @@ func newSoakState(harness *devnet.Harness, runner *runner) (*soakState, error) {
 		rng:           newDeterministicRNG(runner.seed),
 		scheduler:     newActivityScheduler(runner.seed, !runner.short, rpcMode),
 		activityStats: map[activityKind]*activityStats{},
+		nextTokenID:   1,
 	}
 	for _, spec := range harness.Nodes {
 		node := &runnerNode{name: spec.Name, spec: spec, wallet: spec.Address}
@@ -326,7 +329,7 @@ func (s *soakState) deployContracts() error {
 		return fmt.Errorf("sanrc20 deploy: %w", err)
 	}
 	s.deployed["sanrc20"] = true
-	if _, err := s.send(seed, contractCallFields("sanrc20", "init",
+	if _, _, err := s.sendAndReceipt(seed, contractCallFields("sanrc20", "init",
 		[]any{"SAN Token", "SANRC20", int64(18), int64(1_000_000), seed.wallet})); err != nil {
 		return fmt.Errorf("sanrc20 init: %w", err)
 	}
@@ -337,6 +340,36 @@ func (s *soakState) deployContracts() error {
 		return fmt.Errorf("kv deploy: %w", err)
 	}
 	s.deployed["kv"] = true
+	sanrc721, err := readContractSource("SANRC721", "SANRC721.pena")
+	if err != nil {
+		return err
+	}
+	if _, err := s.send(seed, contractDeployFields("sanrc721", sanrc721)); err != nil {
+		return fmt.Errorf("sanrc721 deploy: %w", err)
+	}
+	if err := s.waitContract("sanrc721", 60*time.Second); err != nil {
+		return fmt.Errorf("sanrc721 deploy: %w", err)
+	}
+	if _, _, err := s.sendAndReceipt(seed, contractCallFields("sanrc721", "init",
+		[]any{"SAN NFT", "SANRC721", seed.wallet})); err != nil {
+		return fmt.Errorf("sanrc721 init: %w", err)
+	}
+	s.deployed["sanrc721"] = true
+	amm, err := readContractSource("AMM", "AMM.pena")
+	if err != nil {
+		return err
+	}
+	if _, err := s.send(seed, contractDeployFields("amm", amm)); err != nil {
+		return fmt.Errorf("amm deploy: %w", err)
+	}
+	if err := s.waitContract("amm", 60*time.Second); err != nil {
+		return fmt.Errorf("amm deploy: %w", err)
+	}
+	if _, _, err := s.sendAndReceipt(seed, contractCallFields("amm", "init",
+		[]any{"SANRC20", "USDT", int64(30), seed.wallet})); err != nil {
+		return fmt.Errorf("amm init: %w", err)
+	}
+	s.deployed["amm"] = true
 	return nil
 }
 
@@ -447,6 +480,47 @@ func (s *soakState) send(node *runnerNode, fields map[string]any) (map[string]an
 	node.localNonce++
 	s.transactions++
 	return result, nil
+}
+
+// waitReceipt polls the node that submitted a transaction until its receipt is
+// available. Receipt verification is required for mixed-workload accounting:
+// a submitted transaction is not counted as succeeded until its receipt and
+// contract result/observable state are checked.
+func (s *soakState) waitReceipt(node *runnerNode, txID string, timeout time.Duration) (map[string]any, error) {
+	if txID == "" {
+		return nil, fmt.Errorf("submission returned no tx_id")
+	}
+	client := s.harness.Client(node.spec, false)
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		receipt, err := client.ReceiptForTx(txID)
+		if err == nil && receipt != nil {
+			return receipt, nil
+		}
+		lastErr = err
+		time.Sleep(300 * time.Millisecond)
+	}
+	return nil, fmt.Errorf("receipt for tx %s not found via %s within %s: %v", txID, node.name, timeout, lastErr)
+}
+
+// sendAndReceipt submits a transaction and waits for its receipt on the same
+// node. It returns the submission result and receipt.
+func (s *soakState) sendAndReceipt(node *runnerNode, fields map[string]any) (map[string]any, map[string]any, error) {
+	result, err := s.send(node, fields)
+	if err != nil {
+		return nil, nil, err
+	}
+	txID, _ := result["tx_id"].(string)
+	receipt, err := s.waitReceipt(node, txID, 30*time.Second)
+	if err != nil {
+		return result, nil, err
+	}
+	if status, _ := receipt["status"].(string); status != "success" {
+		failure, _ := receipt["failure"].(string)
+		return result, receipt, fmt.Errorf("receipt status %q: %s", status, failure)
+	}
+	return result, receipt, nil
 }
 
 // ---------------------------------------------------------------------- #
@@ -584,7 +658,7 @@ func (s *soakState) activityChecks() []soak.CheckResult {
 		submitted.Detail = fmt.Sprintf("no eligible activity submitted (%d ineligible)", s.activityIneligible)
 	case float64(s.activityOK)/float64(total) < 0.5:
 		submitted.Passed = false
-		submitted.Detail = fmt.Sprintf("%d/%d eligible activities failed; %d ineligible", s.activityErrors, total, s.activityIneligible)
+		submitted.Detail = fmt.Sprintf("%d/%d eligible activities failed unexpectedly; %d ineligible", s.activityErrors, total, s.activityIneligible)
 	default:
 		submitted.Passed = true
 		submitted.Detail = fmt.Sprintf("%d/%d eligible activities accepted; %d ineligible",
@@ -600,14 +674,15 @@ func (s *soakState) activityChecks() []soak.CheckResult {
 		if stats == nil {
 			stats = &activityStats{}
 		}
-		summary := fmt.Sprintf("%s selected=%d eligible=%d succeeded=%d rejected=%d ineligible=%d last=%s",
-			kind, stats.Selected, stats.Eligible, stats.Succeeded, stats.Rejected, stats.Ineligible, stats.LastOutcome)
+		summary := fmt.Sprintf("%s selected=%d eligible=%d submitted=%d verified=%d succeeded=%d expected_rejected=%d unexpected_failed=%d ineligible=%d last=%s",
+			kind, stats.Selected, stats.Eligible, stats.Submitted, stats.Verified, stats.Succeeded,
+			stats.ExpectedRejected, stats.Rejected, stats.Ineligible, stats.LastOutcome)
 		if stats.LastDetail != "" {
 			summary += fmt.Sprintf(" (%s)", stats.LastDetail)
 		}
 		summaries = append(summaries, summary)
-		if stats.Succeeded == 0 {
-			failures = append(failures, fmt.Sprintf("%s never succeeded [%s]", kind, summary))
+		if stats.Succeeded+stats.ExpectedRejected == 0 {
+			failures = append(failures, fmt.Sprintf("%s never completed a verified scenario [%s]", kind, summary))
 		}
 	}
 	if len(failures) > 0 {

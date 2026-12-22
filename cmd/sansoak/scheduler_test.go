@@ -98,8 +98,16 @@ func TestSchedulerShortAndLongEnabledSets(t *testing.T) {
 			t.Fatalf("short mode must not enable %q", excluded)
 		}
 	}
-	if len(shortEnabled) != 5 {
-		t.Fatalf("short enabled categories = %d, want 5", len(shortEnabled))
+	if len(shortEnabled) != 8 {
+		t.Fatalf("short enabled categories = %d, want 8", len(shortEnabled))
+	}
+	for _, included := range []activityKind{
+		activityTransfer, activitySANRC20, activitySANRC721, activitySANRC721Invalid,
+		activityAMM, activityKVWrite, activityStake, activityRead,
+	} {
+		if !shortEnabled[included] {
+			t.Fatalf("short mode missing enabled category %q", included)
+		}
 	}
 
 	long := newActivityScheduler(1, true, false)
@@ -108,8 +116,8 @@ func TestSchedulerShortAndLongEnabledSets(t *testing.T) {
 		longEnabled[kind] = true
 	}
 	for _, included := range []activityKind{
-		activityTransfer, activitySANRC20, activityKVWrite, activityStake,
-		activityRead, activityGovernance, activityChurn,
+		activityTransfer, activitySANRC20, activitySANRC721, activitySANRC721Invalid,
+		activityAMM, activityKVWrite, activityStake, activityRead, activityGovernance, activityChurn,
 	} {
 		if !longEnabled[included] {
 			t.Fatalf("long mode missing enabled category %q", included)
@@ -171,24 +179,24 @@ func TestShortDurationFlagIsNotOverridden(t *testing.T) {
 }
 
 func TestActivityCoverageFailsWhenRequiredCategoryNeverSucceeds(t *testing.T) {
+	stats := map[activityKind]*activityStats{}
+	scheduler := newActivityScheduler(7, false, false)
+	for _, kind := range scheduler.Enabled() {
+		stats[kind] = &activityStats{Selected: 1, Eligible: 1, Submitted: 1, Verified: 1, Succeeded: 1}
+	}
+	stats[activityStake] = &activityStats{Selected: 1, Ineligible: 1, LastOutcome: "ineligible", LastDetail: "already staked"}
 	state := &soakState{
-		runner:     &runner{seed: 7},
-		scheduler:  newActivityScheduler(7, false, false),
-		activityOK: 5,
-		activityStats: map[activityKind]*activityStats{
-			activityTransfer: {Selected: 1, Eligible: 1, Succeeded: 1},
-			activitySANRC20:  {Selected: 1, Eligible: 1, Succeeded: 1},
-			activityKVWrite:  {Selected: 1, Eligible: 1, Succeeded: 1},
-			activityStake:    {Selected: 1, Ineligible: 1, LastOutcome: "ineligible", LastDetail: "already staked"},
-			activityRead:     {Selected: 1, Eligible: 1, Succeeded: 1},
-		},
+		runner:        &runner{seed: 7},
+		scheduler:     scheduler,
+		activityOK:    7,
+		activityStats: stats,
 	}
 	checks := state.activityChecks()
 	coverage := findCheck(t, checks, "activity_coverage")
 	if coverage.Passed {
 		t.Fatalf("coverage passed without stake success: %+v", coverage)
 	}
-	if !strings.Contains(coverage.Detail, "stake never succeeded") ||
+	if !strings.Contains(coverage.Detail, "stake never completed a verified scenario") ||
 		!strings.Contains(coverage.Detail, "already staked") {
 		t.Fatalf("coverage detail does not distinguish ineligibility: %s", coverage.Detail)
 	}
@@ -196,10 +204,17 @@ func TestActivityCoverageFailsWhenRequiredCategoryNeverSucceeds(t *testing.T) {
 		t.Fatalf("coverage detail does not record the seed: %s", coverage.Detail)
 	}
 
-	state.activityStats[activityStake] = &activityStats{Selected: 2, Eligible: 1, Succeeded: 1, Ineligible: 1}
+	state.activityStats[activityStake] = &activityStats{Selected: 2, Eligible: 1, Submitted: 1, Verified: 1, Succeeded: 1, Ineligible: 1}
 	checks = state.activityChecks()
 	if coverage = findCheck(t, checks, "activity_coverage"); !coverage.Passed {
 		t.Fatalf("coverage failed after every enabled category succeeded: %+v", coverage)
+	}
+	// An expected-rejected category satisfies coverage because its negative
+	// scenario was verified; an unexpected failure does not.
+	delete(state.activityStats, activitySANRC721Invalid)
+	state.activityStats[activitySANRC721Invalid] = &activityStats{Selected: 1, Eligible: 1, Submitted: 2, Verified: 1, ExpectedRejected: 1}
+	if coverage = findCheck(t, state.activityChecks(), "activity_coverage"); !coverage.Passed {
+		t.Fatalf("coverage failed with a verified expected rejection: %+v", coverage)
 	}
 }
 

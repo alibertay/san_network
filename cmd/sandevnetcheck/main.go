@@ -706,6 +706,8 @@ func (e *environment) soakResult() checkResult {
 		"mempool_bounded":         false,
 		"chain_convergence":       false,
 		"finality_convergence":    false,
+		"activity_submitted":      false,
+		"activity_coverage":       false,
 	}
 	for _, check := range built.Checks {
 		if _, wanted := required[check.Name]; wanted && check.Passed {
