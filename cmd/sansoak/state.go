@@ -2,8 +2,12 @@ package main
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
+	"io/fs"
 	"math/big"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -47,12 +51,14 @@ type soakState struct {
 	governanceOK bool
 	lastRestart  time.Time
 
-	activityIndex int
-	rng           *deterministicRNG
-	scheduler     *activityScheduler
-	activityStats map[activityKind]*activityStats
-	nextTokenID   int64
-	ammPhase      int
+	activityIndex      int
+	rng                *deterministicRNG
+	scheduler          *activityScheduler
+	activityStats      map[activityKind]*activityStats
+	nextTokenID        int64
+	ammPhase           int
+	checkpointSamples  int64
+	checkpointFailures []string
 }
 
 func newSoakState(harness *devnet.Harness, runner *runner) (*soakState, error) {
@@ -557,6 +563,7 @@ func (s *soakState) sampleNode(node *runnerNode) soak.NodeView {
 	view.Height = devnet.ToInt64(health["height"])
 	view.FinalizedHeight = devnet.ToInt64(health["finalized_height"])
 	view.Mempool = devnet.ToInt64(health["mempool"])
+	view.Peers = devnet.ToInt64(health["peers"])
 	if root, ok := health["state_root"].(string); ok {
 		view.StateRoot = root
 	}
@@ -593,7 +600,39 @@ func (s *soakState) sampleNode(node *runnerNode) soak.NodeView {
 	}
 	view.GenesisTotal = s.genesisTotal
 	view.BlockReward = s.blockReward
+	if pid := readNodePID(node.spec.Dir); pid > 0 {
+		view.CPUUsage, view.RSSBytes = readProcessStats(pid)
+	}
+	view.DiskBytes = directorySize(node.spec.Dir)
 	return view
+}
+
+func readNodePID(dataDir string) int {
+	data, err := os.ReadFile(filepath.Join(dataDir, "sanup.json"))
+	if err != nil {
+		return 0
+	}
+	var record struct {
+		PID int `json:"pid"`
+	}
+	if err := json.Unmarshal(data, &record); err != nil {
+		return 0
+	}
+	return record.PID
+}
+
+func directorySize(root string) int64 {
+	var total int64
+	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry == nil || entry.IsDir() {
+			return nil
+		}
+		if info, statErr := entry.Info(); statErr == nil {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
 }
 
 func (s *soakState) knownAddresses() []string {
@@ -618,17 +657,31 @@ func (s *soakState) finalViews() []soak.NodeView {
 	return views
 }
 
-// growthPoints compares the first and last sample's maximum goroutines and
-// memory across nodes.
-func (s *soakState) growthPoints() []soak.GrowthPoint {
+// growthPoints compares the first and last sample's maximum resources across
+// nodes. Disk growth is bounded absolutely (per-node data directory) because
+// logs/storage grow with the workload; RSS and heap growth use the configured
+// ratio budget.
+func (s *soakState) growthPoints(maxRSSRatio float64, maxDiskGrowthMB int64) []soak.GrowthPoint {
 	startGoroutines, endGoroutines := 0.0, 0.0
 	startMemory, endMemory := 0.0, 0.0
+	startRSS, endRSS := 0.0, 0.0
+	startDisk, endDisk := 0.0, 0.0
+	startCPU, endCPU := 0.0, 0.0
 	for name, view := range s.firstView {
 		if float64(view.Goroutines) > startGoroutines {
 			startGoroutines = float64(view.Goroutines)
 		}
 		if float64(view.MemoryAlloc) > startMemory {
 			startMemory = float64(view.MemoryAlloc)
+		}
+		if float64(view.RSSBytes) > startRSS {
+			startRSS = float64(view.RSSBytes)
+		}
+		if float64(view.DiskBytes) > startDisk {
+			startDisk = float64(view.DiskBytes)
+		}
+		if view.CPUUsage > startCPU {
+			startCPU = view.CPUUsage
 		}
 		last := s.lastView[name]
 		if float64(last.Goroutines) > endGoroutines {
@@ -637,10 +690,79 @@ func (s *soakState) growthPoints() []soak.GrowthPoint {
 		if float64(last.MemoryAlloc) > endMemory {
 			endMemory = float64(last.MemoryAlloc)
 		}
+		if float64(last.RSSBytes) > endRSS {
+			endRSS = float64(last.RSSBytes)
+		}
+		if float64(last.DiskBytes) > endDisk {
+			endDisk = float64(last.DiskBytes)
+		}
+		if last.CPUUsage > endCPU {
+			endCPU = last.CPUUsage
+		}
 	}
-	return []soak.GrowthPoint{
+	points := []soak.GrowthPoint{
 		{Name: "goroutines", Start: startGoroutines, End: endGoroutines, MaxRatio: 4.0},
 		{Name: "memory_alloc", Start: startMemory, End: endMemory, MaxRatio: 6.0},
+		{Name: "rss", Start: startRSS, End: endRSS, MaxRatio: maxRSSRatio},
+		{Name: "cpu_seconds", Start: startCPU, End: endCPU},
+	}
+	if maxDiskGrowthMB >= 0 {
+		points = append(points, soak.GrowthPoint{
+			Name:     "disk_bytes",
+			Start:    startDisk,
+			End:      endDisk,
+			MaxDelta: float64(maxDiskGrowthMB) * 1024 * 1024,
+		})
+	}
+	return points
+}
+
+func (s *soakState) recordCheckpoint() {
+	s.checkpointSamples++
+	views := s.finalViews()
+	checks := soak.Evaluate(views, soak.Options{
+		HeightTolerance:   3,
+		FinalityTolerance: 12,
+		MaxMempool:        s.runner.maxMempool,
+		MinHeightProgress: 0,
+	})
+	// Money conservation and validator-set equality are sampled through
+	// multiple non-atomic HTTP calls while blocks are still being produced;
+	// they are authoritative only in the quiescent final sample. Checkpoints
+	// verify reachability, height/finality/state-root convergence, peer
+	// connectivity and mempool bounds.
+	skip := map[string]bool{
+		"money_conservation":     true,
+		"validator_set_equality": true,
+	}
+	for _, check := range checks {
+		if skip[check.Name] {
+			continue
+		}
+		if !check.Passed {
+			detail := fmt.Sprintf("checkpoint %d: %s: %s", s.checkpointSamples, check.Name, check.Detail)
+			if len(s.checkpointFailures) < 20 {
+				s.checkpointFailures = append(s.checkpointFailures, detail)
+			}
+		}
+	}
+}
+
+func (s *soakState) checkpointCheck() soak.CheckResult {
+	if s.checkpointSamples == 0 {
+		return soak.CheckResult{Name: "checkpoint_convergence", Passed: false, Detail: "no checkpoint samples collected"}
+	}
+	if len(s.checkpointFailures) > 0 {
+		return soak.CheckResult{
+			Name:   "checkpoint_convergence",
+			Passed: false,
+			Detail: strings.Join(s.checkpointFailures, "; "),
+		}
+	}
+	return soak.CheckResult{
+		Name:   "checkpoint_convergence",
+		Passed: true,
+		Detail: fmt.Sprintf("%d checkpoint sample(s) converged", s.checkpointSamples),
 	}
 }
 
@@ -674,9 +796,13 @@ func (s *soakState) activityChecks() []soak.CheckResult {
 		if stats == nil {
 			stats = &activityStats{}
 		}
-		summary := fmt.Sprintf("%s selected=%d eligible=%d submitted=%d verified=%d succeeded=%d expected_rejected=%d unexpected_failed=%d ineligible=%d last=%s",
+		avgLatency := 0.0
+		if stats.Selected > 0 {
+			avgLatency = stats.TotalLatencyMs / float64(stats.Selected)
+		}
+		summary := fmt.Sprintf("%s selected=%d eligible=%d submitted=%d verified=%d succeeded=%d expected_rejected=%d unexpected_failed=%d ineligible=%d avg_ms=%.1f max_ms=%.1f last=%s",
 			kind, stats.Selected, stats.Eligible, stats.Submitted, stats.Verified, stats.Succeeded,
-			stats.ExpectedRejected, stats.Rejected, stats.Ineligible, stats.LastOutcome)
+			stats.ExpectedRejected, stats.Rejected, stats.Ineligible, avgLatency, stats.MaxLatencyMs, stats.LastOutcome)
 		if stats.LastDetail != "" {
 			summary += fmt.Sprintf(" (%s)", stats.LastDetail)
 		}

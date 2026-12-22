@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/alibertay/san_network/internal/canonical"
@@ -745,9 +746,15 @@ func (n *Node) gossipBlock(block *ledger.Block) {
 	if err != nil {
 		return
 	}
+	var wait sync.WaitGroup
 	for _, peer := range peers {
-		n.sendToPeer(context.Background(), peer, "p2p_port", string(message))
+		wait.Add(1)
+		go func(target map[string]any) {
+			defer wait.Done()
+			n.sendToPeer(context.Background(), target, "p2p_port", string(message))
+		}(peer)
 	}
+	wait.Wait()
 }
 
 // BroadcastBlock broadcasts a locally produced block to every known peer.

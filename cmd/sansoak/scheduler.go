@@ -135,16 +135,18 @@ func (scheduler *activityScheduler) shuffledRound() []activityKind {
 // contract; Rejected counts unexpected failures and Ineligible counts
 // legitimate precondition misses.
 type activityStats struct {
-	Selected         int64  `json:"selected"`
-	Eligible         int64  `json:"eligible"`
-	Submitted        int64  `json:"submitted"`
-	Verified         int64  `json:"verified"`
-	Succeeded        int64  `json:"succeeded"`
-	ExpectedRejected int64  `json:"expected_rejected"`
-	Rejected         int64  `json:"unexpected_failed"`
-	Ineligible       int64  `json:"ineligible"`
-	LastOutcome      string `json:"last_outcome,omitempty"`
-	LastDetail       string `json:"last_detail,omitempty"`
+	Selected         int64   `json:"selected"`
+	Eligible         int64   `json:"eligible"`
+	Submitted        int64   `json:"submitted"`
+	Verified         int64   `json:"verified"`
+	Succeeded        int64   `json:"succeeded"`
+	ExpectedRejected int64   `json:"expected_rejected"`
+	Rejected         int64   `json:"unexpected_failed"`
+	Ineligible       int64   `json:"ineligible"`
+	TotalLatencyMs   float64 `json:"total_latency_ms"`
+	MaxLatencyMs     float64 `json:"max_latency_ms"`
+	LastOutcome      string  `json:"last_outcome,omitempty"`
+	LastDetail       string  `json:"last_detail,omitempty"`
 }
 
 type activityResult struct {
@@ -209,7 +211,7 @@ func (s *soakState) runActivity(kind activityKind) activityResult {
 	}
 }
 
-func (s *soakState) recordActivity(cycle int64, round int, kind activityKind, result activityResult) {
+func (s *soakState) recordActivity(cycle int64, round int, kind activityKind, result activityResult, elapsedMs float64) {
 	if s.activityStats == nil {
 		s.activityStats = map[activityKind]*activityStats{}
 	}
@@ -219,6 +221,10 @@ func (s *soakState) recordActivity(cycle int64, round int, kind activityKind, re
 		s.activityStats[kind] = stats
 	}
 	stats.Selected++
+	stats.TotalLatencyMs += elapsedMs
+	if elapsedMs > stats.MaxLatencyMs {
+		stats.MaxLatencyMs = elapsedMs
+	}
 	eligibility := "eligible"
 	outcome := "success"
 	detail := result.detail

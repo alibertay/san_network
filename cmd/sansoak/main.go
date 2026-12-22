@@ -28,7 +28,7 @@ const usageText = `usage: sansoak [options]
 Soak and chaos-verify a local SAN devnet (or a set of running nodes).
 
 options:
-  --nodes N          number of nodes to spawn (default 3, max 5)
+  --nodes N          number of nodes to spawn (default 3, max 10)
   --duration DUR     soak duration (default 24h); accepts Go durations
   --short            CI mode: 70s, lower activity, no restarts
   --rpc LIST         target running nodes (comma-separated REST URLs);
@@ -38,6 +38,8 @@ options:
   --interval DUR     activity tick (default 1s short / 3s long)
   --settle DUR       quiet period before the final report (default 5s)
   --max-mempool N    mempool bound assertion (default 2048)
+  --max-rss-growth R max end/start RSS ratio per node (default 6.0)
+  --max-disk-growth-mb N max per-node data-dir growth in MiB (default 512)
   --keep             keep the spawned node data for debugging
   --json             print the final report as JSON
   --report FILE      also write the JSON report to FILE
@@ -62,6 +64,8 @@ func run(argv []string, stdout, stderr io.Writer) int {
 	interval := flags.Duration("interval", 0, "")
 	settle := flags.Duration("settle", 5*time.Second, "")
 	maxMempool := flags.Int64("max-mempool", 2048, "")
+	maxRSSGrowth := flags.Float64("max-rss-growth", 6.0, "")
+	maxDiskGrowthMB := flags.Int64("max-disk-growth-mb", 512, "")
 	keep := flags.Bool("keep", false, "")
 	jsonOut := flags.Bool("json", false, "")
 	reportFile := flags.String("report", "", "")
@@ -77,23 +81,29 @@ func run(argv []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	resolveMode(*short, durationSet, duration, interval)
-	if *nodes < 1 || *nodes > 5 {
-		fmt.Fprintln(stderr, "sansoak: --nodes must be between 1 and 5")
+	if *nodes < 1 || *nodes > 10 {
+		fmt.Fprintln(stderr, "sansoak: --nodes must be between 1 and 10")
+		return 2
+	}
+	if *maxRSSGrowth <= 0 || *maxDiskGrowthMB < 0 {
+		fmt.Fprintln(stderr, "sansoak: resource growth limits must be positive")
 		return 2
 	}
 
 	runner := &runner{
-		stdout:     stdout,
-		stderr:     stderr,
-		duration:   *duration,
-		interval:   *interval,
-		settle:     *settle,
-		short:      *short,
-		maxMempool: *maxMempool,
-		keep:       *keep,
-		jsonOut:    *jsonOut,
-		reportFile: *reportFile,
-		seed:       *seed,
+		stdout:          stdout,
+		stderr:          stderr,
+		duration:        *duration,
+		interval:        *interval,
+		settle:          *settle,
+		short:           *short,
+		maxMempool:      *maxMempool,
+		maxRSSGrowth:    *maxRSSGrowth,
+		maxDiskGrowthMB: *maxDiskGrowthMB,
+		keep:            *keep,
+		jsonOut:         *jsonOut,
+		reportFile:      *reportFile,
+		seed:            *seed,
 	}
 	var code int
 	if strings.TrimSpace(*rpc) != "" {
@@ -133,17 +143,19 @@ func resolveMode(short, durationSet bool, duration, interval *time.Duration) {
 
 // runner holds one soak execution.
 type runner struct {
-	stdout     io.Writer
-	stderr     io.Writer
-	duration   time.Duration
-	interval   time.Duration
-	settle     time.Duration
-	short      bool
-	maxMempool int64
-	keep       bool
-	jsonOut    bool
-	reportFile string
-	seed       int64
+	stdout          io.Writer
+	stderr          io.Writer
+	duration        time.Duration
+	interval        time.Duration
+	settle          time.Duration
+	short           bool
+	maxMempool      int64
+	maxRSSGrowth    float64
+	maxDiskGrowthMB int64
+	keep            bool
+	jsonOut         bool
+	reportFile      string
+	seed            int64
 }
 
 // runSpawn starts a fresh local devnet and soaks it.
@@ -241,6 +253,7 @@ func (r *runner) soak(state *soakState, started time.Time) int {
 		state.tick(cycles)
 		if cycles%sampleEvery == 0 {
 			state.sample(true)
+			state.recordCheckpoint()
 			r.progress(state, started)
 		}
 	}
@@ -277,8 +290,11 @@ func (r *runner) finish(state *soakState, started time.Time) int {
 		MaxMemoryGrowth:    6.0,
 		MinHeightProgress:  1,
 	})
-	checks = append(checks, soak.CheckGrowth(state.growthPoints()))
+	checks = append(checks, soak.CheckGrowth(state.growthPoints(r.maxRSSGrowth, r.maxDiskGrowthMB)))
 	checks = append(checks, state.activityChecks()...)
+	if checkpoint := state.checkpointCheck(); checkpoint.Name != "" {
+		checks = append(checks, checkpoint)
+	}
 
 	report := soak.Build(time.Since(started), len(state.nodes), state.cycles, state.transactions, checks)
 

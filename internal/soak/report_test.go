@@ -11,7 +11,7 @@ func healthyViews() []NodeView {
 	return []NodeView{
 		{
 			Name: "N0", Height: 20, StartHeight: 1, FinalizedHeight: 15,
-			StateRoot: "root-a", TipHash: "hash-a", Mempool: 0,
+			StateRoot: "root-a", TipHash: "hash-a", Mempool: 0, Peers: 1,
 			Validators: []string{"v1", "v2"}, TotalStake: 200,
 			KnownBalance: 1200, KnownStake: 200, TotalBurned: 5, TotalSlashed: 0,
 			GenesisTotal: 1365, BlockReward: 2, MoneyCheck: true,
@@ -19,7 +19,7 @@ func healthyViews() []NodeView {
 		},
 		{
 			Name: "N1", Height: 21, StartHeight: 1, FinalizedHeight: 16,
-			StateRoot: "root-b", TipHash: "hash-b", Mempool: 1,
+			StateRoot: "root-b", TipHash: "hash-b", Mempool: 1, Peers: 1,
 			Validators: []string{"v2", "v1"}, TotalStake: 200,
 			KnownBalance: 1200, KnownStake: 200, TotalBurned: 5, TotalSlashed: 0,
 			GenesisTotal: 1363, BlockReward: 2, MoneyCheck: true,
@@ -104,6 +104,26 @@ func TestEvaluateFailsOnUnreachableNode(t *testing.T) {
 	checks := Evaluate(views, DefaultOptions())
 	if check := findCheck(t, checks, "nodes_reachable"); check.Passed {
 		t.Errorf("nodes_reachable should fail: %s", check.Detail)
+	}
+}
+
+func TestEvaluateFailsOnIsolatedPeer(t *testing.T) {
+	views := healthyViews()
+	views[0].Peers = 0
+	checks := Evaluate(views, DefaultOptions())
+	if check := findCheck(t, checks, "peer_connectivity"); check.Passed {
+		t.Errorf("peer_connectivity should fail for isolated node: %s", check.Detail)
+	}
+}
+
+func TestCheckGrowthMaxDelta(t *testing.T) {
+	check := CheckGrowth([]GrowthPoint{{Name: "disk_bytes", Start: 100, End: 200, MaxDelta: 50}})
+	if check.Passed {
+		t.Fatal("disk growth above MaxDelta should fail")
+	}
+	check = CheckGrowth([]GrowthPoint{{Name: "disk_bytes", Start: 100, End: 120, MaxDelta: 50}})
+	if !check.Passed {
+		t.Fatalf("disk growth within MaxDelta should pass: %s", check.Detail)
 	}
 }
 

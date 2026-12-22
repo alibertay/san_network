@@ -26,16 +26,20 @@ type NodeView struct {
 	TotalStake      int64    `json:"total_stake"`
 	// Money conservation inputs (balance of every known wallet plus its
 	// stake). MoneyCheck reports whether they are meaningful for this view.
-	KnownBalance int64  `json:"known_balance"`
-	KnownStake   int64  `json:"known_stake"`
-	TotalBurned  int64  `json:"total_burned"`
-	TotalSlashed int64  `json:"total_slashed"`
-	GenesisTotal int64  `json:"genesis_total"`
-	BlockReward  int64  `json:"block_reward"`
-	MoneyCheck   bool   `json:"money_check"`
-	Goroutines   int64  `json:"goroutines"`
-	MemoryAlloc  int64  `json:"memory_alloc"`
-	Error        string `json:"error"`
+	KnownBalance int64   `json:"known_balance"`
+	KnownStake   int64   `json:"known_stake"`
+	TotalBurned  int64   `json:"total_burned"`
+	TotalSlashed int64   `json:"total_slashed"`
+	GenesisTotal int64   `json:"genesis_total"`
+	BlockReward  int64   `json:"block_reward"`
+	MoneyCheck   bool    `json:"money_check"`
+	Goroutines   int64   `json:"goroutines"`
+	MemoryAlloc  int64   `json:"memory_alloc"`
+	Peers        int64   `json:"peers"`
+	CPUUsage     float64 `json:"cpu_seconds"`
+	RSSBytes     int64   `json:"rss_bytes"`
+	DiskBytes    int64   `json:"disk_bytes"`
+	Error        string  `json:"error"`
 }
 
 // Options tunes the invariant thresholds.
@@ -95,10 +99,44 @@ func Evaluate(views []NodeView, opts Options) []CheckResult {
 	checks = append(checks, checkConvergence(views, opts.HeightTolerance, "chain_convergence", "height"))
 	checks = append(checks, checkConvergence(views, opts.FinalityTolerance, "finality_convergence", "finalized height"))
 	checks = append(checks, checkStateRoots(views))
+	checks = append(checks, checkPeers(views))
 	checks = append(checks, checkValidatorSets(views))
 	checks = append(checks, checkMempool(views, opts.MaxMempool))
 	checks = append(checks, checkMoney(views))
 	return checks
+}
+
+// checkPeers requires every live node in a multi-node run to report at least
+// one connected peer.
+func checkPeers(views []NodeView) CheckResult {
+	live := 0
+	isolated := []string{}
+	for _, view := range views {
+		if view.Error != "" {
+			continue
+		}
+		live++
+		if view.Peers < 1 {
+			isolated = append(isolated, fmt.Sprintf("%s peers=%d", view.Name, view.Peers))
+		}
+	}
+	if live < 2 {
+		return CheckResult{Name: "peer_connectivity", Passed: true, Detail: "fewer than two live nodes"}
+	}
+	sort.Strings(isolated)
+	if len(isolated) > 0 {
+		return CheckResult{Name: "peer_connectivity", Passed: false, Detail: strings.Join(isolated, "; ")}
+	}
+	minPeers := int64(-1)
+	for _, view := range views {
+		if view.Error != "" {
+			continue
+		}
+		if minPeers < 0 || view.Peers < minPeers {
+			minPeers = view.Peers
+		}
+	}
+	return CheckResult{Name: "peer_connectivity", Passed: true, Detail: fmt.Sprintf("min_peers=%d", minPeers)}
 }
 
 func checkReachable(views []NodeView) CheckResult {
@@ -286,25 +324,37 @@ type GrowthPoint struct {
 	Start    float64 `json:"start"`
 	End      float64 `json:"end"`
 	MaxRatio float64 `json:"max_ratio"`
+	MaxDelta float64 `json:"max_delta,omitempty"`
 }
 
 // CheckGrowth evaluates resource growth across the whole run.
 func CheckGrowth(points []GrowthPoint) CheckResult {
 	failures := []string{}
+	summaries := []string{}
 	for _, point := range points {
-		if point.Start <= 0 || point.End <= 0 {
-			continue
+		parts := []string{fmt.Sprintf("%s %.0f->%.0f", point.Name, point.Start, point.End)}
+		if point.MaxDelta > 0 {
+			parts = append(parts, fmt.Sprintf("delta=%.0f limit=%.0f", point.End-point.Start, point.MaxDelta))
 		}
-		ratio := point.End / point.Start
-		if point.MaxRatio > 0 && ratio > point.MaxRatio {
-			failures = append(failures, fmt.Sprintf("%s grew %.2fx (%.0f -> %.0f)", point.Name, ratio, point.Start, point.End))
+		if point.Start > 0 && point.End > 0 {
+			parts = append(parts, fmt.Sprintf("ratio=%.2f", point.End/point.Start))
+		}
+		summaries = append(summaries, strings.Join(parts, " "))
+		if point.MaxDelta > 0 && point.End-point.Start > point.MaxDelta {
+			failures = append(failures, fmt.Sprintf("%s grew %.0f bytes (limit %.0f)", point.Name, point.End-point.Start, point.MaxDelta))
+		}
+		if point.Start > 0 && point.End > 0 {
+			ratio := point.End / point.Start
+			if point.MaxRatio > 0 && ratio > point.MaxRatio {
+				failures = append(failures, fmt.Sprintf("%s grew %.2fx (%.0f -> %.0f)", point.Name, ratio, point.Start, point.End))
+			}
 		}
 	}
 	sort.Strings(failures)
 	if len(failures) > 0 {
 		return CheckResult{Name: "resource_growth_bounded", Passed: false, Detail: strings.Join(failures, "; ")}
 	}
-	return CheckResult{Name: "resource_growth_bounded", Passed: true}
+	return CheckResult{Name: "resource_growth_bounded", Passed: true, Detail: strings.Join(summaries, "; ")}
 }
 
 // Build assembles the final report and counts failures.

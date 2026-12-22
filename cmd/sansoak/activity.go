@@ -54,8 +54,10 @@ func readContractSource(directory, name string) (string, error) {
 // of every enabled category so each category is selected once per round.
 func (s *soakState) tick(cycles int64) {
 	kind, round := s.scheduler.Next()
+	started := time.Now()
 	result := s.runActivity(kind)
-	s.recordActivity(cycles, round, kind, result)
+	elapsedMs := float64(time.Since(started).Microseconds()) / 1000.0
+	s.recordActivity(cycles, round, kind, result, elapsedMs)
 }
 
 func (s *soakState) nextToken() int64 {
