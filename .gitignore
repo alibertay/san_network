@@ -16,6 +16,7 @@ data/
 *.kv
 *.kv-lock
 *.log
+!docs/devnet-evidence/*.log
 *key*.json
 key[0-9]*.json
 k[0-9]*.json
