@@ -218,3 +218,26 @@ Statuses: TODO, IN_PROGRESS, BLOCKED, PASS, FAIL. PASS requires evidence; a bloc
 - **Compatibility impact:** `RequestMempool` behavior makes mempool anti-entropy query all peers instead of one (network reliability, no consensus/ABI/storage change); health response adds `public_key`; devnet port allocation and sanup health identity validation are tooling/infrastructure changes. Mixed-OS firewall limitation is environmental.
 - **Remaining risks / blockers:** mixed-OS matrix could not be completed on this host because WSL2 NAT/firewall blocks WSL→Windows inbound connections; it is not claimed as executed. Full non-quick acceptance/LMDB/soak remain SAN-012/013/014.
 - **Next task:** SAN-012.
+
+## SAN-012 — Persistence, restart and recovery (P0)
+
+- **Status:** PASS
+- **Baseline commit / tested commit:** `5689bea` / working tree below (WSL2 Ubuntu-26.04 Linux, cgo/gcc 15.2.0 for LMDB and race; Go 1.26.0; plus Windows native unit run)
+- **Coverage and results:**
+  - **LMDB persistence/crash/schema:** `CGO_ENABLED=1 go test -tags lmdb ./internal/ledger/... -count=1 -v` in WSL2 → exit **0**; includes `TestLMDBProcessKillConsistency` (5 controlled SIGKILL/crash cycles, reopened consistent at heights 6273/8998/9883/3360/5013), crash-consistency tests for torn append/ReplaceChain/Delete/Prune/snapshot/meta/receipts+tx-index, schema version fresh/newer/invalid/older tests, `TestLMDBNewerSchemaRefused`, and `TestLMDBStoreRoundTrip` in `internal/ledger/store`.
+  - **Go concurrency/race:** `CGO_ENABLED=1 go test -race ./internal/netnode ./internal/ledger ./internal/api ./internal/sdk -count=1` in WSL2 → exit **0**, no race reports.
+  - **Clean restart and offline catch-up:** `TestWideAreaBootstrapCacheAndRestart` (peer cache persisted, offline node restarted, reconnected and synced from height 0→2), `TestFinalityStateSurvivesRestart` (finalized height/hash and tip restored from persisted state, plus contradictory finality checkpoint fails startup), `TestSyncingPastFinalizedBlocks`, and SAN-011 10-node NFT offline transfer/restart (all 10 nodes at common finalized height with identical hash/root; restarted N9 owner/balances correct).
+  - **Repeated restart cycles + no duplicate application:** new `TestRepeatedRestartPreservesFinalizedStateWithoutDuplicateApplication` reloads the node from the same persisted store across 3 cycles, commits/finalizes a new transfer each cycle, verifies finalized height/hash, tip, tx index, receipt presence and cumulative receiver balance after every reload, then verifies replaying the last transaction is rejected and balance is unchanged. WSL2 with `-tags lmdb` and Windows native both pass.
+  - **Temporary network isolation / CLC fault model:** `TestPartitionA_FiveFiveCannotFinalizeThenHeals` (5/5 cannot finalize then heals), `TestPartitionB_SevenThreeMajorityFinalizesAndMinorityAdopts` (7/3 majority finalizes, minority adopts), `TestPartitionC_IsolatedProposerFallbackThenRejoins` (isolated proposer fallback/rejoin), `TestPartitionD_FullIsolationHealsWithMempoolRecovery` (full isolation heals with mempool recovery); all pass under `-tags lmdb` without assuming a fixed quorum threshold beyond the documented CLC rules.
+  - **Reorg/persistence indexes:** `TestReorgRebuildsReceiptsTxIndexAndSnapshots`, `TestDeepOrphanBranchAssembles`, `TestReorgRetainsAbandonedBranchAncestors` and persistence-failure tests pass.
+- **Changed files:** `internal/netnode/recovery_cycles_test.go` (new); no production code changes were required for SAN-012 beyond SAN-011's mempool anti-entropy fix.
+- **Commands / exit codes / evidence:**
+  - `CGO_ENABLED=1 go test -tags lmdb ./internal/ledger/... -count=1 -v` → exit **0** (`docs/devnet-evidence/SAN-012-lmdb-ledger-tests.log`).
+  - `CGO_ENABLED=1 go test -race ./internal/netnode ./internal/ledger ./internal/api ./internal/sdk -count=1` → exit **0** (`docs/devnet-evidence/SAN-012-race-tests.log`).
+  - `CGO_ENABLED=1 go test -tags lmdb ./internal/netnode -run 'TestWideAreaBootstrapCacheAndRestart|TestFinalityStateSurvivesRestart|TestSyncingPastFinalizedBlocks|TestPartition|TestReorg|TestPersistenceFailure|TestRepeatedRestartPreservesFinalizedStateWithoutDuplicateApplication' -count=1 -v` → exit **0** (`docs/devnet-evidence/SAN-012-targeted-recovery.log`).
+  - Windows: `go test ./internal/netnode -run TestRepeatedRestartPreservesFinalizedStateWithoutDuplicateApplication -count=1` → exit **0** (`docs/devnet-evidence/SAN-012-restart-cycles-windows.log`).
+  - `go test ./... -count=1` after adding test → exit **0**.
+- **Actual results:** no finalized-state divergence, data loss, duplicate application, corruption or unresolved race reports observed; recovery behavior matches the partition/finality tests and the documented CLC fault model. LMDB is executed on Linux/WSL2 because native Windows host has no gcc; this is recorded as a platform limitation, not a skip of Linux evidence.
+- **Compatibility impact:** none; new regression test only. Receipts/tx indexes and schema versions tested without migration changes.
+- **Remaining risks / blockers:** native Windows LMDB/cgo not runnable here (no gcc) — covered on WSL2 Linux; mixed-OS matrix remains blocked per SAN-011. Full long-duration soak remains SAN-013.
+- **Next task:** SAN-013.
