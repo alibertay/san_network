@@ -55,3 +55,19 @@ Statuses: TODO, IN_PROGRESS, BLOCKED, PASS, FAIL. PASS requires evidence; a bloc
 - **Compatibility impact:** none to consensus/storage/ABI; acceptance tooling only. Non-quick Windows runs now report `[BLOCKED] LMDB persistence` and `RESULT: FAIL`/exit 1 when gcc is absent instead of a false PASS.
 - **Remaining risks / blockers:** The 10-node convergence criterion, concurrent port allocation and health identity checks from review finding 4b/4c are tracked under SAN-011.
 - **Next task:** SAN-003.
+
+## SAN-003 — Repair long-run operation selection (P0)
+
+- **Status:** PASS
+- **Baseline commit / tested commit:** `560e1be` / working tree below
+- **Root cause:** `soakState.randomInt` used `(1103515245*x+12345) mod max`. Since `1103515245` is divisible by both 5 and 7, `intn(5)` always returned 0 (transfer) and `intn(7)` always returned 4 (read) from the third cycle onward; the same LCG also always returned 0 for node selection with 3 nodes. `--short` checked `flags.Visit` before `flags.Parse`, so an explicit `--duration` was always overwritten by 70s. `activityCheck` counted only aggregate accepted/errored, could not detect missing categories, and treated ineligible no-ops as accepted activities.
+- **Changed files:** `cmd/sansoak/activity.go`, `cmd/sansoak/main.go`, `cmd/sansoak/state.go`, new `cmd/sansoak/scheduler.go`, new `cmd/sansoak/scheduler_test.go`.
+- **Fix:** replaced the LCG with a deterministic SplitMix64 generator with unbiased `intn`; added a round-based seeded-permutation scheduler that selects every enabled category exactly once per round (short mode enables 5 categories, long mode 7, RPC mode read-only); every tick logs seed/cycle/round/operation/eligibility/outcome/detail and updates per-category `selected/eligible/succeeded/rejected/ineligible` counters; added `activity_coverage` check requiring at least one success for every enabled category and `activity_submitted` keeps the failure-rate check while excluding legitimate ineligibility; fixed `flagWasSet` after `Parse` and `resolveMode` so `--short --duration` honors the explicit duration; `send` now treats a transaction `rejected` response as an error.
+- **Regression tests:** `TestSchedulerFixedSeedIsReproducible`, `TestSchedulerCoversEveryEnabledCategoryEachRound`, `TestSchedulerMultipleSeedsVaryOrderAndPreserveCoverage`, `TestSchedulerShortAndLongEnabledSets`, `TestDeterministicRNGIsNotPeriodicForSmallModuli`, `TestShortDurationFlagIsNotOverridden`, `TestActivityCoverageFailsWhenRequiredCategoryNeverSucceeds`, `TestActivitySubmittedFailsOnHighErrorRate`.
+- **Commands and exit codes:**
+  - `go test ./cmd/sansoak -count=1 -v` → exit **0** (8 tests pass).
+  - `go run ./cmd/sansoak --short --nodes 3 --duration 20s --interval 1s --data-dir <temp> --report <temp>/report.json` → exit **0**, 18 cycles in 38.1s (explicit 20s duration honored; no 70s override), all 5 short-mode categories succeeded, `activity_submitted` 14/15 accepted (3 ineligible), `activity_coverage` PASS with per-category counts and seed=1.
+- **Actual results / evidence paths:** soak log captured in this session (`san003_soak.log`); report JSON written under the disposable temp dir; per-tick lines show seed=1, round, operation, eligibility, outcome and detail. Multiple-seed unit test covers seeds 1..20 over 5 rounds.
+- **Compatibility impact:** none to consensus randomness or transaction semantics; soak tooling only. Production CLC consensus untouched.
+- **Remaining risks / blockers:** first activity round can observe a just-deployed contract as missing on a not-yet-synced joiner (setup sync issue owned by SAN-008). Long-mode governance expiry branch after withdrawal is unchanged and must be exercised in the long soak (SAN-013).
+- **Next task:** SAN-004.

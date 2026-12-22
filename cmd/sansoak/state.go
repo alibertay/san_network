@@ -32,10 +32,11 @@ type soakState struct {
 	lastView  map[string]soak.NodeView
 	firstView map[string]soak.NodeView
 
-	cycles         int64
-	transactions   int64
-	activityOK     int64
-	activityErrors int64
+	cycles             int64
+	transactions       int64
+	activityOK         int64
+	activityErrors     int64
+	activityIneligible int64
 
 	genesisTotal     int64
 	blockReward      int64
@@ -47,17 +48,22 @@ type soakState struct {
 	lastRestart  time.Time
 
 	activityIndex int
-	deterministic *big.Int
+	rng           *deterministicRNG
+	scheduler     *activityScheduler
+	activityStats map[activityKind]*activityStats
 }
 
 func newSoakState(harness *devnet.Harness, runner *runner) (*soakState, error) {
+	rpcMode := len(harness.Nodes) > 0 && harness.Nodes[0].URL != ""
 	state := &soakState{
 		runner:        runner,
 		harness:       harness,
 		lastView:      map[string]soak.NodeView{},
 		firstView:     map[string]soak.NodeView{},
 		deployed:      map[string]bool{},
-		deterministic: big.NewInt(runner.seed),
+		rng:           newDeterministicRNG(runner.seed),
+		scheduler:     newActivityScheduler(runner.seed, !runner.short, rpcMode),
+		activityStats: map[activityKind]*activityStats{},
 	}
 	for _, spec := range harness.Nodes {
 		node := &runnerNode{name: spec.Name, spec: spec, wallet: spec.Address}
@@ -370,6 +376,9 @@ func (s *soakState) send(node *runnerNode, fields map[string]any) (map[string]an
 	if err != nil {
 		return nil, err
 	}
+	if status, _ := result["status"].(string); status == "rejected" {
+		return nil, fmt.Errorf("transaction rejected: %v", result["reason"])
+	}
 	node.localNonce++
 	s.transactions++
 	return result, nil
@@ -496,27 +505,55 @@ func (s *soakState) growthPoints() []soak.GrowthPoint {
 	}
 }
 
-// activityCheck reports the submitted/errored activity ratio. A small number
-// of rejected activities is expected (nonce races, transient sync); a high
-// error rate is a report failure.
-func (s *soakState) activityCheck() soak.CheckResult {
+// activityChecks reports the submitted/errored activity ratio and the
+// per-category coverage required by the roadmap. A small number of rejected
+// activities is expected (transient sync); a high error rate is a failure, and
+// every enabled category that is eligible must have at least one success.
+func (s *soakState) activityChecks() []soak.CheckResult {
+	checks := []soak.CheckResult{}
 	total := s.activityOK + s.activityErrors
-	if total == 0 {
-		return soak.CheckResult{Name: "activity_submitted", Passed: true, Detail: "read-only run"}
+	submitted := soak.CheckResult{Name: "activity_submitted"}
+	switch {
+	case total == 0:
+		submitted.Passed = false
+		submitted.Detail = fmt.Sprintf("no eligible activity submitted (%d ineligible)", s.activityIneligible)
+	case float64(s.activityOK)/float64(total) < 0.5:
+		submitted.Passed = false
+		submitted.Detail = fmt.Sprintf("%d/%d eligible activities failed; %d ineligible", s.activityErrors, total, s.activityIneligible)
+	default:
+		submitted.Passed = true
+		submitted.Detail = fmt.Sprintf("%d/%d eligible activities accepted; %d ineligible",
+			s.activityOK, total, s.activityIneligible)
 	}
-	rate := float64(s.activityOK) / float64(total)
-	if rate < 0.5 {
-		return soak.CheckResult{
-			Name:   "activity_submitted",
-			Passed: false,
-			Detail: fmt.Sprintf("%d/%d activities failed", s.activityErrors, total),
+	checks = append(checks, submitted)
+
+	coverage := soak.CheckResult{Name: "activity_coverage"}
+	summaries := []string{}
+	failures := []string{}
+	for _, kind := range s.scheduler.Enabled() {
+		stats := s.activityStats[kind]
+		if stats == nil {
+			stats = &activityStats{}
+		}
+		summary := fmt.Sprintf("%s selected=%d eligible=%d succeeded=%d rejected=%d ineligible=%d last=%s",
+			kind, stats.Selected, stats.Eligible, stats.Succeeded, stats.Rejected, stats.Ineligible, stats.LastOutcome)
+		if stats.LastDetail != "" {
+			summary += fmt.Sprintf(" (%s)", stats.LastDetail)
+		}
+		summaries = append(summaries, summary)
+		if stats.Succeeded == 0 {
+			failures = append(failures, fmt.Sprintf("%s never succeeded [%s]", kind, summary))
 		}
 	}
-	return soak.CheckResult{
-		Name:   "activity_submitted",
-		Passed: true,
-		Detail: fmt.Sprintf("%d/%d activities accepted", s.activityOK, total),
+	if len(failures) > 0 {
+		coverage.Passed = false
+		coverage.Detail = fmt.Sprintf("seed=%d: %s", s.runner.seed, strings.Join(failures, "; "))
+	} else {
+		coverage.Passed = true
+		coverage.Detail = fmt.Sprintf("seed=%d: %s", s.runner.seed, strings.Join(summaries, "; "))
 	}
+	checks = append(checks, coverage)
+	return checks
 }
 
 // parseMetrics parses the Prometheus text exposition into a name->value map.
@@ -551,12 +588,7 @@ func (s *soakState) randomInt(max int) int {
 	if max <= 0 {
 		return 0
 	}
-	value := new(big.Int).Set(s.deterministic)
-	value.Mul(value, big.NewInt(1103515245))
-	value.Add(value, big.NewInt(12345))
-	value.Mod(value, big.NewInt(int64(max)))
-	s.deterministic = new(big.Int).Set(value)
-	return int(value.Int64())
+	return s.rng.intn(max)
 }
 
 // randomDuration is used for jittered activity selection.

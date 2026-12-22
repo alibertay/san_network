@@ -65,32 +65,18 @@ func run(argv []string, stdout, stderr io.Writer) int {
 	keep := flags.Bool("keep", false, "")
 	jsonOut := flags.Bool("json", false, "")
 	reportFile := flags.String("report", "", "")
-	durationSet := false
-	flags.Visit(func(defined *flag.Flag) {
-		if defined.Name == "duration" {
-			durationSet = true
-		}
-	})
 	if err := flags.Parse(argv); err != nil {
 		if err == flag.ErrHelp {
 			return 0
 		}
 		return 2
 	}
+	durationSet := flagWasSet(flags, "duration")
 	if flags.NArg() > 0 {
 		fmt.Fprintf(stderr, "sansoak: unexpected arguments: %s\n", strings.Join(flags.Args(), " "))
 		return 2
 	}
-	if *short {
-		if !durationSet {
-			*duration = 70 * time.Second
-		}
-		if *interval == 0 {
-			*interval = 700 * time.Millisecond
-		}
-	} else if *interval == 0 {
-		*interval = 3 * time.Second
-	}
+	resolveMode(*short, durationSet, duration, interval)
 	if *nodes < 1 || *nodes > 5 {
 		fmt.Fprintln(stderr, "sansoak: --nodes must be between 1 and 5")
 		return 2
@@ -116,6 +102,33 @@ func run(argv []string, stdout, stderr io.Writer) int {
 		code = runner.runSpawn(*nodes, *dataDir)
 	}
 	return code
+}
+
+// flagWasSet reports whether the named flag was explicitly provided on the
+// command line. It must be called after flags.Parse.
+func flagWasSet(flags *flag.FlagSet, name string) bool {
+	set := false
+	flags.Visit(func(defined *flag.Flag) {
+		if defined.Name == name {
+			set = true
+		}
+	})
+	return set
+}
+
+// resolveMode applies --short defaults without overriding an explicit
+// --duration or --interval.
+func resolveMode(short, durationSet bool, duration, interval *time.Duration) {
+	if short {
+		if !durationSet {
+			*duration = 70 * time.Second
+		}
+		if *interval == 0 {
+			*interval = 700 * time.Millisecond
+		}
+	} else if *interval == 0 {
+		*interval = 3 * time.Second
+	}
 }
 
 // runner holds one soak execution.
@@ -249,9 +262,9 @@ func (r *runner) progress(state *soakState, started time.Time) {
 		}
 		heights = append(heights, fmt.Sprintf("%s=%d/%d", node.name, view.Height, view.FinalizedHeight))
 	}
-	r.logf("t=%.0fs cycles=%d txs=%d activity_errors=%d heights=%s",
+	r.logf("t=%.0fs cycles=%d txs=%d activity_errors=%d activity_ineligible=%d heights=%s",
 		time.Since(started).Seconds(), state.cycles, state.transactions,
-		state.activityErrors, strings.Join(heights, " "))
+		state.activityErrors, state.activityIneligible, strings.Join(heights, " "))
 }
 
 func (r *runner) finish(state *soakState, started time.Time) int {
@@ -265,7 +278,7 @@ func (r *runner) finish(state *soakState, started time.Time) int {
 		MinHeightProgress:  1,
 	})
 	checks = append(checks, soak.CheckGrowth(state.growthPoints()))
-	checks = append(checks, state.activityCheck())
+	checks = append(checks, state.activityChecks()...)
 
 	report := soak.Build(time.Since(started), len(state.nodes), state.cycles, state.transactions, checks)
 
