@@ -179,3 +179,18 @@ Statuses: TODO, IN_PROGRESS, BLOCKED, PASS, FAIL. PASS requires evidence; a bloc
 - **Compatibility impact:** soak tooling and acceptance gate only; no consensus, contract ABI or storage change. Receipt verification uses the SAN-005 `return_value` field for contract calls.
 - **Remaining risks / blockers:** full Linux mixed-workload/network-matrix evidence is part of SAN-011/SAN-012/SAN-013; long-mode governance-withdraw cycle and churn require longer runs (short mode intentionally disables them).
 - **Next task:** SAN-010.
+
+## SAN-010 — Windows Python permission test (P1)
+
+- **Status:** PASS
+- **Baseline commit / tested commit:** `47cda76` / working tree below (tested native Windows 11 Python 3.13.1 and WSL2 Ubuntu-26.04 Linux Python 3.14.4 venv)
+- **Root cause:** `tests/smoke_p2.py` asserted `os.stat(path).st_mode & 0o777 == 0o600`. Windows does not implement POSIX permission bits (Python reports `0o666` for normal files); the real Windows security property is the file's DACL. This was a POSIX-assumption test defect, not an access-control bug: `Get-Acl` on the saved file showed only `NT AUTHORITY\SYSTEM=FullControl`, `BUILTIN\Administrators=FullControl`, `OWNER RIGHTS=FullControl`. Additionally `NodeIdentity.from_file` emitted a misleading POSIX chmod warning on Windows.
+- **Fix:** `tests/smoke_p2.py` now uses platform-appropriate assertions: POSIX verifies exact `0o600` mode bits and denied read via `0o000`; Windows verifies the ACL contains only owner/SYSTEM/Administrators/Owner Rights allow ACEs (via `Get-Acl` JSON), and verifies denied read by adding a temporary `icacls /deny <owner>:(R)` ACE to a test-owned copy and confirming `NodeIdentity.from_file` raises `IdentityError` (deny removed and file deleted in `finally`). `blockchain/identity.py` skips the POSIX group/others warning on Windows and creates the key directory with mode `0o700` where supported. Both allowed (`from_file` roundtrip) and denied paths are tested; only test-owned temporary files are touched.
+- **Changed files:** `tests/smoke_p2.py`, `blockchain/identity.py`.
+- **Commands and exit codes:**
+  - Windows: `python tests/smoke_p2.py` → exit **0**, ALL CHECKS PASSED; key ACL check PASS (SYSTEM/Administrators/OWNER RIGHTS), denied unprivileged read PASS; TLS skipped only because `openssl` is not installed on this Windows host (existing narrow environment skip, not a permission skip).
+  - Linux (WSL2 Ubuntu-26.04): `SAN_API_PORT=28000 SAN_P2P_PORT=28675 SAN_PEER_PORT=28770 SAN_CONTROLLER_PORT=28679 python tests/smoke_p2.py` → exit **0**, ALL CHECKS PASSED; `key file is 0600 :: 0o600`, `key file denies unreadable access`, TLS checks PASS (the alternate ports avoid a pre-existing unrelated `sanup` service on default ports 8769/8770/8765; that service was not stopped or modified).
+- **Actual results / evidence paths:** `docs/devnet-evidence/SAN-010-smoke-p2-windows.log`, `docs/devnet-evidence/SAN-010-smoke-p2-linux.log`. Original review failure `key file is 0600 :: 0o666` is resolved; both platforms have equivalent security-property coverage with no unconditional skip. (Linux run's pre-existing service port conflict is recorded as an environment condition; rerun with alternate ports.)
+- **Compatibility impact:** test and logging/directory-mode only; no consensus, storage or key format change.
+- **Remaining risks / blockers:** Windows ACL relies on inherited private ACLs from the parent directory (verified in temp profile); on a directory with broad inherited ACL this test would fail as intended unless the operator chooses a private directory. Full `pytest` run on both platforms is part of SAN-014.
+- **Next task:** SAN-011.

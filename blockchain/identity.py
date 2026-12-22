@@ -89,7 +89,7 @@ class NodeIdentity:
         except OSError as exc:
             raise IdentityError(f"Cannot read key file {path}: {exc}") from exc
 
-        if mode & (stat.S_IRGRP | stat.S_IROTH):
+        if os.name != "nt" and mode & (stat.S_IRGRP | stat.S_IROTH):
             logger.warning(
                 "Key file %s is readable by group/others; run: chmod 600 %s",
                 path,
@@ -161,7 +161,7 @@ class NodeIdentity:
             "algorithm": crypto.BACKEND_NAME,
         }
         directory = os.path.dirname(os.path.abspath(path))
-        os.makedirs(directory, exist_ok=True)
+        os.makedirs(directory, mode=0o700, exist_ok=True)
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(payload, handle, indent=2)
         os.chmod(path, 0o600)

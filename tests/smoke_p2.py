@@ -39,6 +39,115 @@ from network.Node import Node  # noqa: E402
 # P2-9 identity
 # ---------------------------------------------------------------------- #
 
+def _windows_acl_entries(path):
+    script = (
+        "$acl = Get-Acl -LiteralPath $env:SAN_TEST_ACL_PATH; "
+        "$acl.Access | ForEach-Object { [pscustomobject]@{ "
+        "Identity = $_.IdentityReference.Value; "
+        "Rights = $_.FileSystemRights.ToString(); "
+        "Type = $_.AccessControlType.ToString(); "
+        "Inherited = $_.IsInherited } } | ConvertTo-Json -Compress"
+    )
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "SAN_TEST_ACL_PATH": path},
+        timeout=30,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        return []
+    try:
+        data = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return []
+    return data if isinstance(data, list) else [data]
+
+
+def _windows_private_acl(path):
+    entries = _windows_acl_entries(path)
+    if not entries:
+        return False, "could not read ACL", None
+    username = os.environ.get("USERNAME", "").upper()
+    allowed = {"NT AUTHORITY\\SYSTEM", "BUILTIN\\ADMINISTRATORS", "OWNER RIGHTS"}
+    unexpected = []
+    current_principal = None
+    allowed_count = 0
+    for entry in entries:
+        if str(entry.get("Type", "")) != "Allow":
+            continue
+        principal = str(entry.get("Identity", ""))
+        upper = principal.upper()
+        if upper in allowed:
+            allowed_count += 1
+            continue
+        if username and upper.endswith("\\" + username):
+            current_principal = principal
+            allowed_count += 1
+            continue
+        unexpected.append(f"{principal}:{entry.get('Rights')}")
+    detail = ", ".join(f"{e.get('Identity')}={e.get('Rights')}" for e in entries)
+    if unexpected:
+        return False, f"broad allow ACEs: {unexpected}", current_principal
+    return allowed_count > 0, detail, current_principal
+
+
+def _check_key_permissions(path, tmp):
+    if os.name == "nt":
+        private, detail, principal = _windows_private_acl(path)
+        check("key file ACL limited to owner/SYSTEM/Administrators", private, detail)
+        if not principal:
+            username = os.environ.get("USERNAME", "")
+            principal = f"{os.environ.get('USERDOMAIN', '')}\\{username}" if username else ""
+        denied_ok = False
+        denied_detail = "no owner principal"
+        if principal:
+            restricted = os.path.join(tmp, "denied.json")
+            shutil.copyfile(path, restricted)
+            try:
+                subprocess.run(
+                    ["icacls", restricted, "/deny", f"{principal}:(R)"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                try:
+                    NodeIdentity.from_file(restricted)
+                    denied_ok = False
+                    denied_detail = "read unexpectedly succeeded"
+                except IdentityError as exc:
+                    denied_ok = True
+                    denied_detail = str(exc)
+            finally:
+                subprocess.run(
+                    ["icacls", restricted, "/remove:d", principal],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                if os.path.exists(restricted):
+                    os.remove(restricted)
+        check("key file denies unprivileged read", denied_ok, denied_detail)
+        return
+
+    mode = os.stat(path).st_mode & 0o777
+    check("key file is 0600", mode == 0o600, oct(mode))
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        print("[SKIP] denied key file read: root bypasses DAC; mode bits are verified instead")
+        return
+    restricted = os.path.join(tmp, "denied.json")
+    shutil.copyfile(path, restricted)
+    os.chmod(restricted, 0o000)
+    try:
+        denied = _raises(IdentityError, NodeIdentity.from_file, restricted)
+    finally:
+        os.chmod(restricted, 0o600)
+        os.remove(restricted)
+    check("key file denies unreadable access", denied)
+
+
 def identity_checks():
     print("\n=== P2-9 identity and key management ===")
 
@@ -48,10 +157,9 @@ def identity_checks():
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "key.json")
         identity.save(path)
-        mode = os.stat(path).st_mode & 0o777
         loaded = NodeIdentity.from_file(path)
         check("key file roundtrip", loaded.public_key == identity.public_key)
-        check("key file is 0600", mode == 0o600, oct(mode))
+        _check_key_permissions(path, tmp)
 
         broken = os.path.join(tmp, "broken.json")
         Path(broken).write_text('{"private_key": "zz"}')
