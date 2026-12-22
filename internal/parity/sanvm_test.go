@@ -29,9 +29,9 @@ func TestSANVMPrograms(t *testing.T) {
 			t.Errorf("%s: bytecode mismatch:\n got %s\nwant %s", name, got, want)
 		}
 
-		decoded, err := canonical.Decode([]byte(mustString(t, entry["bytecode_json"])))
+		decoded, err := canonical.Decode([]byte(canonicalString(t, bytecode)))
 		if err != nil {
-			t.Fatalf("%s: decode bytecode: %v", name, err)
+			t.Fatalf("%s: decode Go bytecode: %v", name, err)
 		}
 		virtualMachine := sanvm.NewVM(sanvm.NewStorage())
 		virtualMachine.Verbose = false

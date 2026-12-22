@@ -417,6 +417,7 @@ class PenaParser:
         else:
             self._emit("PUSH", "")
         self._emit("PRINT")
+        self._emit("POP")
 
     def _parse_return(self, line: str):
         expr = line[len("return"):].strip()
@@ -439,6 +440,7 @@ class PenaParser:
         self._emit("PUSH", name)
         self._emit("PUSH", len(args))
         self._emit("CALL_FUNC")
+        self._emit("POP")
 
     # ------------------------------------------------------------------ #
     # Loop control

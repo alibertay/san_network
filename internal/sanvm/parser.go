@@ -559,6 +559,7 @@ func (parser *PenaParser) parsePrint(line string) error {
 		parser.emit("PUSH", "")
 	}
 	parser.emit("PRINT")
+	parser.emit("POP")
 	return nil
 }
 
@@ -588,6 +589,7 @@ func (parser *PenaParser) parseFunctionCall(line string) error {
 	parser.emit("PUSH", match[1])
 	parser.emit("PUSH", int64(len(arguments)))
 	parser.emit("CALL_FUNC")
+	parser.emit("POP")
 	return nil
 }
 

@@ -27,6 +27,7 @@ from blockchain.identity import IdentityError, NodeIdentity  # noqa: E402
 from blockchain.Transaction import Transaction  # noqa: E402
 from network.config import NodeConfig  # noqa: E402
 from network.Node import Node  # noqa: E402
+from SANVM.ContractManager import ContractManager  # noqa: E402
 from SANVM.pena_parser import PenaParser  # noqa: E402
 from SANVM.Storage import Storage  # noqa: E402
 from SANVM.VM import SANVirtualMachine, StackLimitExceeded, StepLimitExceeded  # noqa: E402
@@ -1533,3 +1534,128 @@ def test_sync_picks_the_longest_compatible_peer():
                 await server.stop()
 
     asyncio_run(flow())
+
+# ---------------------------------------------------------------------- #
+# PENA print / statement stack hygiene
+# ---------------------------------------------------------------------- #
+
+def _deploy_and_call(source, function):
+    bytecode = PenaParser().parse(source)
+    manager = ContractManager(Storage())
+    manager.deploy_contract("c", bytecode)
+    result = manager.call_contract_function("c", function, [])
+    storage = manager.contracts["c"]["storage"]["data"]
+    return result, storage, manager.last_logs
+
+
+def test_print_does_not_corrupt_assignment_destination():
+    source = """function f() {
+  print("ready")
+  return 7
+}
+function g() {
+  x = f()
+  return x
+}
+"""
+    result, data, logs = _deploy_and_call(source, "g")
+    assert result == 7
+    assert data.get("x") == 7
+    assert "ready" not in data
+    assert [entry["value"] for entry in logs] == ["ready"]
+
+
+def test_print_consecutive_calls_and_events():
+    source = """function f() {
+  print("one")
+  print("two")
+  return 11
+}
+function g() {
+  print("three")
+  x = f()
+  print("four")
+  return x
+}
+"""
+    result, data, logs = _deploy_and_call(source, "g")
+    assert result == 11
+    assert data.get("x") == 11
+    for leaked in ("one", "two", "three", "four"):
+        assert leaked not in data
+    assert [entry["value"] for entry in logs] == ["three", "one", "two", "four"]
+
+
+def test_print_nested_calls_local_and_global_state():
+    source = """global_value = 10
+function inner(p) {
+  local = p + 1
+  print("inner")
+  return local
+}
+function outer() {
+  value = inner(2)
+  print("outer")
+  return value + global_value
+}
+function top() {
+  result = outer()
+  other = 99
+  return result
+}
+"""
+    result, data, _ = _deploy_and_call(source, "top")
+    assert result == 13
+    assert data.get("result") == 13
+    assert data.get("other") == 99
+    assert data.get("value") == 3
+    assert data.get("local") == 3
+    assert data.get("global_value") == 10
+    assert "inner" not in data and "outer" not in data
+
+
+def test_print_standalone_and_expression():
+    source = """function show() {
+  print("shown")
+  return 5
+}
+function caller() {
+  before = 1
+  y = show()
+  after = before + y
+  print(after)
+  return after
+}
+"""
+    result, data, logs = _deploy_and_call(source, "caller")
+    assert result == 6
+    assert data.get("before") == 1
+    assert data.get("y") == 5
+    assert data.get("after") == 6
+    assert [entry["value"] for entry in logs] == ["shown", 6]
+
+
+def test_woof_statement_does_not_leak_return_value():
+    source = """function helper() {
+  return 42
+}
+function f() {
+  woof helper()
+  return 7
+}
+function g() {
+  x = f()
+  return x
+}
+"""
+    result, data, _ = _deploy_and_call(source, "g")
+    assert result == 7
+    assert data.get("x") == 7
+    assert "42" not in data
+
+
+def test_top_level_print_leaves_no_stack_residue():
+    vm = SANVirtualMachine(Storage(), verbose=False)
+    vm.run(PenaParser().parse('print("top")'))
+    assert vm.stack == []
+    assert [entry["value"] for entry in vm.logs] == ["top"]
