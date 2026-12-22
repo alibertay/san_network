@@ -40,8 +40,12 @@ func printStatus(state nodeState, wallet string, stdout, stderr io.Writer, asJSO
 		localAPITLS = true
 	}
 	host := connectHost(state.Host)
-	running := state.PID > 0 && processAlive(state.PID) &&
-		nodeHealthyAuth(host, state.APIPort, 1500*time.Millisecond, token)
+	running := false
+	if state.PID > 0 && processAlive(state.PID) {
+		healthy, _ := nodeHealthyIdentity(host, state.APIPort, 1500*time.Millisecond, token,
+			state.ChainID, state.PublicKey)
+		running = healthy
+	}
 
 	report := statusReport{
 		Running: running,

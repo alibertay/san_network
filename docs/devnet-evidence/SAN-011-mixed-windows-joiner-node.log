@@ -1,0 +1,81 @@
+2026/12/22 12:00:25 TLS is disabled: P2P traffic is plaintext. Set SAN_TLS_CERT/SAN_TLS_KEY (and SAN_TLS_CA on peers) for production.
+2026/12/22 12:00:25 Addrman: 1 address(es) tracked (cache C:\Users\ALIBER~1\AppData\Local\Temp\san011-mixed-joiner\peers-cache.json)
+2026/12/22 12:00:25 gRPC bootstrap 172.29.55.236:19200 failed (rpc error: code = Unavailable desc = connection error: desc = "error reading server preface: http2: failed reading the frame payload: http2: frame too large, note that the frame header looked like an HTTP/1.1 header"); trying the REST endpoint
+2026/12/22 12:00:25 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:25 GENESIS chain_id=san-devnet-1 hash=d323e2211e394e19502c9b336cd0a70d787291425bcf4b4f697bf033337a1a95 fingerprint=4d4a49bfd0f19231dbae7f62527214e1aa571c5304c003f1b2a865f7c2627478 software=0.0.0-20261222075219-3964ef9f2f4a+dirty protocol=3
+2026/12/22 12:00:25 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:25 genesis verified chain_id=san-devnet-1 genesis_fingerprint=4d4a49bfd0f19231dbae7f62527214e1aa571c5304c003f1b2a865f7c2627478 genesis_hash=d323e2211e394e19502c9b336cd0a70d787291425bcf4b4f697bf033337a1a95 persistent=true protocol_version=3 software_version=0.0.0-20261222075219-3964ef9f2f4a+dirty
+2026/12/22 12:00:25 Longest compatible peer: 172.29.55.236:19202 at height 2 (local 0)
+2026/12/22 12:00:25 Not voting for block 1: not an active validator
+2026/12/22 12:00:25 Not voting for block 2: not an active validator
+2026/12/22 12:00:25 Synced 2 block(s) from 172.29.55.236:19202
+2026/12/22 12:00:25 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:25 node started node_id=ec6af3343b1994cb70e7018c5f6f97fb7873e07be9266c88df7f97dbd50c596cebf312ee7f566a7023dad95fb8264ae013b96a081e51cd95f689b06c0aecc850aa21f050615584bafed67eeb4949fa10cc31a046b3c873a12663d68fdfd5eb6cb5693a56661d6873186900f75acd8fe324018fdb923e1bdb482ef85f67212bbfe07ec263f70fb5e11bf3fd7c05e825ae1e28e6bd1171e6494a7be2c0d918ee626381f7570c168d956980af093860e823d02ca417c3ecffa05da6bb0f7358c6cea61e96290938f1bbe5d19f96234b2896a7c886b4ca4de87204d1f55864112258de1dd6fa66b2b11efa6b917cb03f100ec556f6d1c1b1d542e3b4e90f2dd21acd303bf28697214ef4cb3752bed9f2467ce9bd8afddffc58309af3c7adc5ef6b85e56cc8413bf449d103277f26ed531456a31a231c4783e92ca950fb2cb16d3385a2597517aebc6df8e4e104bbadf6d3bbe269e4752d9f89073e95d1c2008fc768b9adfb5393eafb8b4866baa275a57efdb96dd5ad0c785f4b1c7db5972208d44bbbe99d813895bb8c180d30f3d4d1cabc47e66fff1c9ba74f932d03827d07b691f0cce4c9b205836f422f6555df0fe821ca8d26b9e58bd6c37ab1ff76f9481befe50949746c57c01734363e46e07a6953e0cf3aef1e40195957b21f36da1345bd933efd823a4372ba4bbd16ab801b44b274807186d4399ce01323d47d77d377cc43a93492e9afd99ad0bf8dc9f27ff3217e4467cf0307638b5d5231253b6e5a3d456bd0bcd9855972e7421b7c031f6911a427877fe5053c89f8512054285af1c207693c28be507a20a795717751bf9a0b2882fd47c27793a2d2cae5978db1c02fd3698b987b2372ec66d6e5ee919f45a3b4eee423a224b3154d64de4b30272f94b615c086f21df2fa5747b86312459284b3f9abf75ebf4c3a852eb3eebe541f07bd3fee7ee37180095b04033e0355e113d2ada411f6e3e86d387064b1129c341c5fe49a00e0b2a63b0122a7a506e532e1f33c9463ffa5adcd4a33c18d7ace73afcca4e321716171247fc50ca1652a75db457763de39b05b0910fdedc452319792069cd85d7e5cb2a3e16347c5a699e5ded68e6b2b17f54fc6788c0e1fe4bcee28085d86256bff86599403baf82b1099125d02634f0878f7337a3cd550631603e504f594a439f2d1e5eb487fde73dea3a74cffe5b4bdcc1acf1475d9f45e481baca19a98607f18996924da46dddfc9095a5e83054e3e8965306bc2bcdaaebff6fc34ef6ca316909448d41844cdb48eccce57338593410765463733b9b1b486d6d8bbb0178aa6038d2e041cc7295f24c34dc0ec22f7ced1aebeafaba4f489f3040a8ed09d858412bc605a996c9924037e083f4924a848ec5c90e9e6dfe330c01cb630780af990883adbe78e4b5489979bfb2d13f125b7a08a5a7ae3ef2b90af5b82956e48782eeaff7573befa16fbbadeb2648177fa5ad1727fb1d7ccf28b69e2829bc5e8dca6f799ff961ae4b7bcb4282d95db0f9557dd6951b40380ab9776c6cf17db6b2f15fe9829d67f9afa2de99d11db1505ffd80efb4375b1767d7357c98da038e5476ad224d395ed2bf53d470baa33be36f0318a14a1b592b8a4c3da2656e97aa1df524f0e8c1a3c04a37c7983cb8a2f651429db70dab6b33cd437388320b51f4911e9913d51bd3c8441d927410ff56f40f2384d5c2cfe42494151be208b80ef1dbe4b6a0ecaf38e17ee70b83626588a77736177cab70b40b606f9123e56e0c630b3f6af43582cb51f8db2c68cc123f288d710b9c584800524bd4d1efa84ebbf56447c6ce034c4bdd792dd38d2d97ac53d11710be198dc54b8f941cf1363 peers=1 controller_port=19103 p2p_port=19101 tls=false peer_port=19102 api_port=19100 chain_id=san-devnet-1 database=true
+2026/12/22 12:00:25 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:25 SAN Network API listening on http://[::]:19100 (tls=false auth=false)
+2026/12/22 12:00:27 Outbound attempt to 172.29.55.236:19200 failed: 172.29.55.236:19200: not reachable (rpc error: code = Unavailable desc = connection error: desc = "error reading server preface: http2: failed reading the frame payload: http2: frame too large, note that the frame header looked like an HTTP/1.1 header")
+2026/12/22 12:00:30 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:30 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:30 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:30 Longest compatible peer: 172.29.55.236:19202 at height 3 (local 2)
+2026/12/22 12:00:30 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:30 Not voting for block 3: not an active validator
+2026/12/22 12:00:30 Synced 1 block(s) from 172.29.55.236:19202
+2026/12/22 12:00:30 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:33 Outbound attempt to 172.29.55.236:19200 failed: 172.29.55.236:19200: not reachable (rpc error: code = Unavailable desc = connection error: desc = "error reading server preface: http2: failed reading the frame payload: http2: frame too large, note that the frame header looked like an HTTP/1.1 header")
+2026/12/22 12:00:35 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:35 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:35 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:35 Longest compatible peer: 172.29.55.236:19202 at height 3 (local 3)
+2026/12/22 12:00:35 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:40 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:40 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:40 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:40 Longest compatible peer: 172.29.55.236:19202 at height 3 (local 3)
+2026/12/22 12:00:40 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:41 Height 4: proposer round advanced to 1
+2026/12/22 12:00:45 Outbound attempt to 172.29.55.236:19200 failed: 172.29.55.236:19200: not reachable (rpc error: code = Unavailable desc = connection error: desc = "error reading server preface: http2: failed reading the frame payload: http2: frame too large, note that the frame header looked like an HTTP/1.1 header")
+2026/12/22 12:00:45 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:45 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:45 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:45 Longest compatible peer: 172.29.55.236:19202 at height 3 (local 3)
+2026/12/22 12:00:45 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:47 Height 4: proposer round advanced to 2
+2026/12/22 12:00:50 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:50 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:50 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:50 Longest compatible peer: 172.29.55.236:19202 at height 3 (local 3)
+2026/12/22 12:00:50 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:53 Height 4: proposer round advanced to 3
+2026/12/22 12:00:55 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:55 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:55 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:55 Longest compatible peer: 172.29.55.236:19202 at height 3 (local 3)
+2026/12/22 12:00:55 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:00:59 Height 4: proposer round advanced to 4
+2026/12/22 12:01:00 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:01:00 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:01:00 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:01:00 Longest compatible peer: 172.29.55.236:19202 at height 3 (local 3)
+2026/12/22 12:01:00 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:01:05 Height 4: proposer round advanced to 5
+2026/12/22 12:01:05 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:01:05 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:01:05 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:01:05 Longest compatible peer: 172.29.55.236:19202 at height 3 (local 3)
+2026/12/22 12:01:05 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:01:07 Outbound attempt to 172.29.55.236:19200 failed: 172.29.55.236:19200: not reachable (rpc error: code = Unavailable desc = connection error: desc = "error reading server preface: http2: failed reading the frame payload: http2: frame too large, note that the frame header looked like an HTTP/1.1 header")
+2026/12/22 12:01:10 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:01:10 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:01:10 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:01:10 Longest compatible peer: 172.29.55.236:19202 at height 3 (local 3)
+2026/12/22 12:01:10 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:01:11 Height 4: proposer round advanced to 6
+2026/12/22 12:01:15 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:01:15 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:01:15 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:01:15 Longest compatible peer: 172.29.55.236:19202 at height 4 (local 3)
+2026/12/22 12:01:15 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+2026/12/22 12:01:15 Not voting for block 4: not an active validator
+2026/12/22 12:01:15 Synced 1 block(s) from 172.29.55.236:19202
+2026/12/22 12:01:15 client session reader ended: rpc error: code = Canceled desc = grpc: the client connection is closing

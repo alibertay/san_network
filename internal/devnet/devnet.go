@@ -73,8 +73,13 @@ func New(root, tempBase string, logf func(format string, args ...any)) (*Harness
 		Temp:     temp,
 		Registry: filepath.Join(temp, "peers.json"),
 		DataRoot: filepath.Join(temp, "data"),
-		Env:      append(os.Environ(), "SAN_PEER_REGISTRY="+filepath.Join(temp, "peers.json")),
-		Logf:     logf,
+		Env: append(os.Environ(),
+			"SAN_PEER_REGISTRY="+filepath.Join(temp, "peers.json"),
+			// Keep isolated devnets away from unrelated nodes on the default
+			// ports (8000/8770) that may be running on the same host.
+			"SAN_DISCOVERY_PROBE=0",
+		),
+		Logf: logf,
 	}
 	executable := filepath.Join(temp, "sanup")
 	if runtime.GOOS == "windows" {
@@ -197,7 +202,15 @@ func (h *Harness) WaitHealthy(spec *NodeSpec, timeout time.Duration) error {
 			return false
 		}
 		status, _ := health["status"].(string)
-		return status == "ok"
+		if status != "ok" {
+			return false
+		}
+		if spec.Identity != nil {
+			if got, _ := health["public_key"].(string); got != spec.Identity.PublicKeyHex() {
+				return false
+			}
+		}
+		return true
 	})
 }
 
@@ -319,20 +332,88 @@ func PortOpen(port int) bool {
 	return true
 }
 
+const (
+	devnetPortRangeStart = 18100
+	devnetPortRangeEnd   = 19500
+)
+
+// AllocatePorts reserves a disjoint block of free loopback ports across
+// processes for tools that do not use the full Harness type.
+func AllocatePorts(count int) ([]int, error) {
+	return allocatePorts(count)
+}
+
+// allocatePorts reserves a disjoint block of free loopback ports across
+// processes. A short-lived lock plus a persisted next-start cursor prevents two
+// concurrent devnet harnesses from probing and selecting the same ports before
+// either node has started listening.
 func allocatePorts(count int) ([]int, error) {
-	ports := make([]int, 0, count)
-	for port := 18100; port < 19500 && len(ports) < count; port++ {
-		listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
-		if err != nil {
-			continue
+	lockPath := filepath.Join(os.TempDir(), "san-devnet-ports.lock")
+	statePath := filepath.Join(os.TempDir(), "san-devnet-ports.state")
+	release, err := acquirePortLock(lockPath, 10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	start := devnetPortRangeStart
+	if raw, readErr := os.ReadFile(statePath); readErr == nil {
+		if parsed, parseErr := strconv.Atoi(strings.TrimSpace(string(raw))); parseErr == nil &&
+			parsed >= devnetPortRangeStart && parsed < devnetPortRangeEnd {
+			start = parsed
 		}
-		_ = listener.Close()
-		ports = append(ports, port)
+	}
+	ports := make([]int, 0, count)
+	used := map[int]bool{}
+	scan := func(from, to int) {
+		for port := from; port < to && len(ports) < count; port++ {
+			if used[port] {
+				continue
+			}
+			listener, listenErr := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+			if listenErr != nil {
+				continue
+			}
+			_ = listener.Close()
+			used[port] = true
+			ports = append(ports, port)
+		}
+	}
+	scan(start, devnetPortRangeEnd)
+	if len(ports) < count {
+		scan(devnetPortRangeStart, start)
 	}
 	if len(ports) < count {
 		return nil, fmt.Errorf("cannot allocate %d free local ports", count)
 	}
+	next := ports[len(ports)-1] + 1
+	if next >= devnetPortRangeEnd {
+		next = devnetPortRangeStart
+	}
+	if writeErr := os.WriteFile(statePath, []byte(strconv.Itoa(next)), 0o600); writeErr != nil {
+		return nil, fmt.Errorf("cannot record the devnet port cursor: %w", writeErr)
+	}
 	return ports, nil
+}
+
+func acquirePortLock(path string, timeout time.Duration) (func(), error) {
+	deadline := time.Now().Add(timeout)
+	for {
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			_, _ = file.WriteString(strconv.Itoa(os.Getpid()))
+			_ = file.Close()
+			return func() { _ = os.Remove(path) }, nil
+		}
+		if info, statErr := os.Stat(path); statErr == nil && time.Since(info.ModTime()) > 30*time.Second {
+			_ = os.Remove(path)
+			continue
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("timed out acquiring the devnet port lock %s", path)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 }
 
 func findRepoRoot() (string, error) {

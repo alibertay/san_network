@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alibertay/san_network/internal/devnet"
 	"github.com/alibertay/san_network/internal/ledger"
 	"github.com/alibertay/san_network/internal/sdk"
 )
@@ -125,7 +126,10 @@ func (h *harness) setup() error {
 	h.temp = temp
 	h.registry = filepath.Join(temp, "peers.json")
 	h.dataRoot = filepath.Join(temp, "data")
-	h.env = append(os.Environ(), "SAN_PEER_REGISTRY="+h.registry)
+	h.env = append(os.Environ(),
+		"SAN_PEER_REGISTRY="+h.registry,
+		"SAN_DISCOVERY_PROBE=0",
+	)
 
 	executable := filepath.Join(temp, "sanup")
 	if runtime.GOOS == "windows" {
@@ -138,7 +142,7 @@ func (h *harness) setup() error {
 	}
 	h.sanup = executable
 
-	ports, err := allocatePorts(12)
+	ports, err := devnet.AllocatePorts(12)
 	if err != nil {
 		return err
 	}
@@ -242,22 +246,6 @@ func (h *harness) client(name string, signing bool) *sdk.SanClient {
 		identity = spec.identity
 	}
 	return sdk.NewSanClient(fmt.Sprintf("http://127.0.0.1:%d", spec.api), identity, 15*time.Second)
-}
-
-func allocatePorts(count int) ([]int, error) {
-	ports := make([]int, 0, count)
-	for port := 18100; port < 19100 && len(ports) < count; port++ {
-		listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
-		if err != nil {
-			continue
-		}
-		_ = listener.Close()
-		ports = append(ports, port)
-	}
-	if len(ports) < count {
-		return nil, fmt.Errorf("cannot allocate %d free local ports", count)
-	}
-	return ports, nil
 }
 
 func findRepoRoot() (string, error) {

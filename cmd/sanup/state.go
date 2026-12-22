@@ -277,6 +277,62 @@ func nodeHealthyAuth(host string, port int, timeout time.Duration, token string)
 	return status == "ok"
 }
 
+// nodeHealthyIdentity verifies not only that an API is healthy but that it is
+// the expected node (chain id and public key). This prevents a port collision
+// with another local devnet node from being mistaken for our own process.
+func nodeHealthyIdentity(host string, port int, timeout time.Duration, token, chainID, publicKey string) (bool, string) {
+	if port <= 0 {
+		return false, "invalid port"
+	}
+	client := newHealthClient(host, port, timeout, token)
+	health, err := client.Health()
+	if err != nil {
+		return false, err.Error()
+	}
+	if status, _ := health["status"].(string); status != "ok" {
+		return false, fmt.Sprintf("status=%q", status)
+	}
+	if chainID != "" {
+		if got, _ := health["chain_id"].(string); got != chainID {
+			return false, fmt.Sprintf("chain_id=%q, want %q", got, chainID)
+		}
+	}
+	if publicKey != "" {
+		got, _ := health["public_key"].(string)
+		if got != publicKey {
+			return false, fmt.Sprintf("public_key=%q, want %q", got, publicKey)
+		}
+	}
+	return true, ""
+}
+
+func waitHealthyIdentity(host string, port int, timeoutSeconds float64, token, chainID, publicKey string, pid int) error {
+	deadline := time.Now().Add(time.Duration(timeoutSeconds * float64(time.Second)))
+	lastError := "not ready"
+	for time.Now().Before(deadline) {
+		if pid > 0 && !processAlive(pid) {
+			return fmt.Errorf("node process (pid %d) exited before becoming healthy (%s)", pid, lastError)
+		}
+		ok, detail := nodeHealthyIdentity(host, port, 2*time.Second, token, chainID, publicKey)
+		if ok {
+			return nil
+		}
+		lastError = detail
+		time.Sleep(250 * time.Millisecond)
+	}
+	return fmt.Errorf("the node did not become healthy within %.0fs (%s)", timeoutSeconds, lastError)
+}
+
+func envValue(env []string, name string) string {
+	for _, entry := range env {
+		key, value, found := strings.Cut(entry, "=")
+		if found && key == name {
+			return value
+		}
+	}
+	return ""
+}
+
 func waitHealthy(host string, port int, timeoutSeconds float64, token string) error {
 	deadline := time.Now().Add(time.Duration(timeoutSeconds * float64(time.Second)))
 	lastError := "not ready"

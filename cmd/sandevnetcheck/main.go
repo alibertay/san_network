@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/alibertay/san_network/internal/devnet"
+	"github.com/alibertay/san_network/internal/sdk"
 )
 
 const reportTitle = "SAN PUBLIC DEVNET READINESS"
@@ -783,6 +784,18 @@ func (e *environment) checkTenNodeStartup() checkResult {
 		result.DurationSeconds = time.Since(started).Seconds()
 		return result
 	}
+	if err := harness.RunNode(harness.Nodes[0], "--stake", "100"); err != nil {
+		result.Status = statusFail
+		result.Detail = fmt.Sprintf("seed stake: %v", err)
+		result.DurationSeconds = time.Since(started).Seconds()
+		return result
+	}
+	if err := waitActiveValidator(harness, harness.Nodes[0], 120*time.Second); err != nil {
+		result.Status = statusFail
+		result.Detail = fmt.Sprintf("seed validator activation: %v", err)
+		result.DurationSeconds = time.Since(started).Seconds()
+		return result
+	}
 	for index := 1; index < len(harness.Nodes); index++ {
 		spec := harness.Nodes[index]
 		if err := harness.StartJoiner(spec); err != nil {
@@ -798,7 +811,7 @@ func (e *environment) checkTenNodeStartup() checkResult {
 			return result
 		}
 	}
-	equal, detail, err := e.verifyTenNodeConvergence(harness, 90*time.Second)
+	equal, detail, err := e.verifyTenNodeConvergence(harness, 120*time.Second)
 	e.live = &liveOutcome{stateRootsEqual: equal, detail: detail}
 	if err != nil {
 		result.Status = statusFail
@@ -806,21 +819,175 @@ func (e *environment) checkTenNodeStartup() checkResult {
 		result.DurationSeconds = time.Since(started).Seconds()
 		return result
 	}
+	nftDetail, nftEqual, nftErr := e.verifyNFTTransferWhileNodeOffline(harness)
+	e.live.stateRootsEqual = e.live.stateRootsEqual && nftEqual
+	if nftErr != nil {
+		result.Status = statusFail
+		result.Detail = nftDetail
+		result.DurationSeconds = time.Since(started).Seconds()
+		return result
+	}
 	result.Status = statusPass
-	result.Detail = detail
+	result.Detail = detail + "; " + nftDetail
 	result.DurationSeconds = time.Since(started).Seconds()
 	return result
 }
 
-// verifyTenNodeConvergence waits for the ten spawned nodes to see each other,
-// converge on height and agree on state roots, then reports what it observed.
+func waitActiveValidator(harness *devnet.Harness, spec *devnet.NodeSpec, timeout time.Duration) error {
+	return devnet.WaitUntil(timeout, fmt.Sprintf("%s wallet %s to become an active validator", spec.Name, spec.Address), func() bool {
+		validators, err := harness.Client(spec, false).Validators()
+		if err != nil {
+			return false
+		}
+		records, _ := validators["validators"].([]any)
+		for _, raw := range records {
+			if record, ok := raw.(map[string]any); ok {
+				if address, _ := record["address"].(string); address == spec.Address {
+					return true
+				}
+			}
+		}
+		return false
+	})
+}
+
+func waitTxReceipt(client *sdk.SanClient, result map[string]any, timeout time.Duration) (map[string]any, error) {
+	txID, _ := result["tx_id"].(string)
+	if txID == "" {
+		return nil, fmt.Errorf("submission returned no tx_id (%v)", result)
+	}
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		receipt, err := client.ReceiptForTx(txID)
+		if err == nil && receipt != nil {
+			if status, _ := receipt["status"].(string); status != "success" {
+				failure, _ := receipt["failure"].(string)
+				return nil, fmt.Errorf("tx %s receipt status %q: %s", txID, status, failure)
+			}
+			return receipt, nil
+		}
+		lastErr = err
+		time.Sleep(300 * time.Millisecond)
+	}
+	return nil, fmt.Errorf("receipt for tx %s not found within %s: %v", txID, timeout, lastErr)
+}
+
+func callContractAndWait(client *sdk.SanClient, contractID, function string, params []any) (map[string]any, error) {
+	result, err := client.CallContract(contractID, function, params, sdk.DefaultCallGasLimit, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	return waitTxReceipt(client, result, 60*time.Second)
+}
+
+// verifyNFTTransferWhileNodeOffline deploys SANRC721, mints a token, stops one
+// node, performs an authorized transferFrom while it is offline, restarts it,
+// waits for finalized catch-up, and verifies identical finalized block hashes
+// and state roots plus owner/balance/return-value on the restarted node.
+func (e *environment) verifyNFTTransferWhileNodeOffline(harness *devnet.Harness) (string, bool, error) {
+	seed := harness.Nodes[0]
+	offline := harness.Nodes[len(harness.Nodes)-1]
+	recipient := harness.Nodes[1]
+	client := harness.Client(seed, true)
+	source, err := os.ReadFile(filepath.Join(e.root, "PENA", "examples", "SANRC721", "SANRC721.pena"))
+	if err != nil {
+		return fmt.Sprintf("read SANRC721 source: %v", err), false, err
+	}
+	deploy, err := client.DeployContract("sanrc721", string(source), sdk.DefaultDeployGasLimit, nil, nil)
+	if err != nil {
+		return fmt.Sprintf("sanrc721 deploy submit: %v", err), false, err
+	}
+	if _, err := waitTxReceipt(client, deploy, 60*time.Second); err != nil {
+		return fmt.Sprintf("sanrc721 deploy: %v", err), false, err
+	}
+	if _, err := callContractAndWait(client, "sanrc721", "init",
+		[]any{"SAN NFT", "SANRC721", seed.Address}); err != nil {
+		return fmt.Sprintf("sanrc721 init: %v", err), false, err
+	}
+	if _, err := callContractAndWait(client, "sanrc721", "mint",
+		[]any{seed.Address, seed.Address, int64(1)}); err != nil {
+		return fmt.Sprintf("sanrc721 mint: %v", err), false, err
+	}
+	if err := devnet.WaitUntil(60*time.Second, "all nodes to expose ownerOf(1)", func() bool {
+		for _, spec := range harness.Nodes {
+			owner, queryErr := harness.Client(spec, false).ContractQuery("sanrc721", "ownerOf", []any{int64(1)})
+			if queryErr != nil || fmt.Sprintf("%v", owner) != seed.Address {
+				return false
+			}
+		}
+		return true
+	}); err != nil {
+		return fmt.Sprintf("pre-transfer owner propagation: %v", err), false, err
+	}
+
+	if err := harness.StopNode(offline); err != nil {
+		return fmt.Sprintf("stop %s: %v", offline.Name, err), false, err
+	}
+	if devnet.PortOpen(offline.APIPort) {
+		return fmt.Sprintf("%s API port still open after stop", offline.Name), false, fmt.Errorf("node did not stop")
+	}
+	receipt, err := callContractAndWait(client, "sanrc721", "transferFrom",
+		[]any{seed.Address, seed.Address, recipient.Address, int64(1)})
+	if err != nil {
+		return fmt.Sprintf("offline NFT transfer: %v", err), false, err
+	}
+	if returnValue := devnet.ToInt64(receipt["return_value"]); returnValue != 1 {
+		return fmt.Sprintf("offline NFT transfer return_value=%v, want 1", receipt["return_value"]), false, fmt.Errorf("wrong return value")
+	}
+	transferBlock := devnet.ToInt64(receipt["block_index"])
+	owner, err := client.ContractQuery("sanrc721", "ownerOf", []any{int64(1)})
+	if err != nil || fmt.Sprintf("%v", owner) != recipient.Address {
+		return fmt.Sprintf("seed ownerOf(1) after offline transfer = %v, %v; want %s", owner, err, recipient.Address), false, fmt.Errorf("owner mismatch")
+	}
+
+	if err := harness.StartJoiner(offline); err != nil {
+		return fmt.Sprintf("restart %s: %v", offline.Name, err), false, err
+	}
+	if err := harness.WaitHealthy(offline, 120*time.Second); err != nil {
+		return fmt.Sprintf("%s health after restart: %v", offline.Name, err), false, err
+	}
+	if err := devnet.WaitUntil(120*time.Second, fmt.Sprintf("all nodes to finalize transfer block %d", transferBlock), func() bool {
+		for _, spec := range harness.Nodes {
+			health, healthErr := harness.Client(spec, false).Health()
+			if healthErr != nil || devnet.ToInt64(health["finalized_height"]) < transferBlock {
+				return false
+			}
+		}
+		return true
+	}); err != nil {
+		return fmt.Sprintf("finality after restart: %v", err), false, err
+	}
+	equal, detail, err := e.verifyTenNodeConvergence(harness, 120*time.Second)
+	if err != nil || !equal {
+		return "post-restart convergence: " + detail, equal, err
+	}
+	offlineClient := harness.Client(offline, false)
+	offlineOwner, err := offlineClient.ContractQuery("sanrc721", "ownerOf", []any{int64(1)})
+	if err != nil || fmt.Sprintf("%v", offlineOwner) != recipient.Address {
+		return fmt.Sprintf("%s ownerOf(1) after catch-up = %v, %v; want %s", offline.Name, offlineOwner, err, recipient.Address),
+			false, fmt.Errorf("restarted node owner mismatch")
+	}
+	ownerBalance, err := offlineClient.ContractQuery("sanrc721", "balanceOf", []any{seed.Address})
+	if err != nil || devnet.ToInt64(ownerBalance) != 0 {
+		return fmt.Sprintf("%s balanceOf(seed) = %v, %v; want 0", offline.Name, ownerBalance, err), false, fmt.Errorf("balance mismatch")
+	}
+	recipientBalance, err := offlineClient.ContractQuery("sanrc721", "balanceOf", []any{recipient.Address})
+	if err != nil || devnet.ToInt64(recipientBalance) != 1 {
+		return fmt.Sprintf("%s balanceOf(recipient) = %v, %v; want 1", offline.Name, recipientBalance, err), false, fmt.Errorf("balance mismatch")
+	}
+	return fmt.Sprintf("NFT transfer while %s offline returned 1, restarted and converged: %s", offline.Name, detail), true, nil
+}
+
+// verifyTenNodeConvergence waits for the ten spawned nodes to see each other
+// and reach a common finalized height, then compares the block hash and state
+// root of that common finalized block on every node (not arbitrary live tips).
 func (e *environment) verifyTenNodeConvergence(harness *devnet.Harness, timeout time.Duration) (bool, string, error) {
 	type sample struct {
-		name      string
-		height    int64
-		peers     int64
-		stateRoot string
-		tipHash   string
+		name            string
+		height          int64
+		finalizedHeight int64
+		peers           int64
 	}
 	collect := func() ([]sample, error) {
 		samples := make([]sample, 0, len(harness.Nodes))
@@ -830,11 +997,10 @@ func (e *environment) verifyTenNodeConvergence(harness *devnet.Harness, timeout 
 				return nil, err
 			}
 			samples = append(samples, sample{
-				name:      spec.Name,
-				height:    devnet.ToInt64(health["height"]),
-				peers:     devnet.ToInt64(health["peers"]),
-				stateRoot: fmt.Sprintf("%v", health["state_root"]),
-				tipHash:   fmt.Sprintf("%v", health["tip_hash"]),
+				name:            spec.Name,
+				height:          devnet.ToInt64(health["height"]),
+				finalizedHeight: devnet.ToInt64(health["finalized_height"]),
+				peers:           devnet.ToInt64(health["peers"]),
 			})
 		}
 		return samples, nil
@@ -848,40 +1014,75 @@ func (e *environment) verifyTenNodeConvergence(harness *devnet.Harness, timeout 
 			time.Sleep(500 * time.Millisecond)
 			continue
 		}
-		minimum, maximum := samples[0].height, samples[0].height
+		minimumFinalized, maximumFinalized := samples[0].finalizedHeight, samples[0].finalizedHeight
+		minimumHeight, maximumHeight := samples[0].height, samples[0].height
 		live := 0
 		for _, sample := range samples {
-			if sample.height < minimum {
-				minimum = sample.height
+			if sample.finalizedHeight < minimumFinalized {
+				minimumFinalized = sample.finalizedHeight
 			}
-			if sample.height > maximum {
-				maximum = sample.height
+			if sample.finalizedHeight > maximumFinalized {
+				maximumFinalized = sample.finalizedHeight
+			}
+			if sample.height < minimumHeight {
+				minimumHeight = sample.height
+			}
+			if sample.height > maximumHeight {
+				maximumHeight = sample.height
 			}
 			if sample.peers >= 1 {
 				live++
 			}
 		}
-		roots := map[string]map[string]bool{}
-		for _, sample := range samples {
-			if roots[sample.stateRoot] == nil {
-				roots[sample.stateRoot] = map[string]bool{}
+		lastDetail = fmt.Sprintf("heights %d-%d, finalized %d-%d, %d/10 with peers",
+			minimumHeight, maximumHeight, minimumFinalized, maximumFinalized, live)
+		if minimumFinalized < 1 || minimumFinalized != maximumFinalized || live != len(samples) {
+			time.Sleep(500 * time.Millisecond)
+			continue
+		}
+		finalizedHeight := minimumFinalized
+		hash := ""
+		stateRoot := ""
+		matched := true
+		detail := ""
+		for _, spec := range harness.Nodes {
+			block, blockErr := harness.Client(spec, false).Block(finalizedHeight)
+			if blockErr != nil {
+				matched = false
+				detail = fmt.Sprintf("%s block %d unavailable: %v", spec.Name, finalizedHeight, blockErr)
+				break
 			}
-			roots[sample.stateRoot][sample.tipHash] = true
-		}
-		atMax := 0
-		maxRoots := map[string]bool{}
-		for _, sample := range samples {
-			if sample.height == maximum {
-				atMax++
-				maxRoots[sample.stateRoot] = true
+			blockHash := fmt.Sprintf("%v", block["current_block_hash"])
+			blockRoot := fmt.Sprintf("%v", block["state_root"])
+			if blockHash == "" || blockHash == "<nil>" || blockRoot == "" || blockRoot == "<nil>" {
+				matched = false
+				detail = fmt.Sprintf("%s block %d missing hash/state_root", spec.Name, finalizedHeight)
+				break
+			}
+			if hash == "" {
+				hash = blockHash
+				stateRoot = blockRoot
+			}
+			if blockHash != hash || blockRoot != stateRoot {
+				matched = false
+				detail = fmt.Sprintf("%s finalized block %d hash=%s root=%s, want hash=%s root=%s",
+					spec.Name, finalizedHeight, shortHash(blockHash), shortHash(blockRoot), shortHash(hash), shortHash(stateRoot))
+				break
 			}
 		}
-		lastDetail = fmt.Sprintf("heights %d-%d, %d/10 with peers, %d roots at height %d",
-			minimum, maximum, live, len(maxRoots), maximum)
-		if minimum >= 1 && maximum-minimum <= 1 && live == len(samples) && atMax >= 2 && len(maxRoots) == 1 {
-			return true, fmt.Sprintf("10 nodes, heights %d-%d, agreed state_root at height %d", minimum, maximum, maximum), nil
+		if matched {
+			return true, fmt.Sprintf("10 nodes converged: finalized height %d hash %s state_root %s",
+				finalizedHeight, shortHash(hash), shortHash(stateRoot)), nil
 		}
+		lastDetail = detail
 		time.Sleep(500 * time.Millisecond)
 	}
 	return false, "10-node convergence timed out: " + lastDetail, fmt.Errorf("timed out waiting for 10-node convergence")
+}
+
+func shortHash(value string) string {
+	if len(value) > 16 {
+		return value[:16] + "..."
+	}
+	return value
 }

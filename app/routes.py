@@ -36,6 +36,7 @@ async def health(node: Node = Depends(get_node)):
     return {
         "status": "ok",
         "chain_id": node.chain_id,
+        "public_key": node.get_public_key() or "",
         "schema_version": SCHEMA_VERSION,
         "height": tip.index,
         "tip_hash": tip.current_block_hash,

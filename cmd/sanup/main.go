@@ -440,7 +440,17 @@ func runStart(opts options, stdout, stderr io.Writer) int {
 	host := opts.host
 	dial := connectHost(host)
 	if state.PID > 0 && processAlive(state.PID) {
-		if state.APIPort > 0 && nodeHealthyAuth(connectHost(state.Host), state.APIPort, 1500*time.Millisecond, opts.apiToken) {
+		expectedStateChain := state.ChainID
+		if expectedStateChain == "" {
+			expectedStateChain = opts.chainID
+		}
+		expectedStateKey := state.PublicKey
+		if expectedStateKey == "" {
+			expectedStateKey = identity.PublicKeyHex()
+		}
+		healthy, detail := nodeHealthyIdentity(connectHost(state.Host), state.APIPort, 1500*time.Millisecond,
+			opts.apiToken, expectedStateChain, expectedStateKey)
+		if healthy {
 			logf(stdout, "node already running (pid %d) at http://%s:%d; reconciling stake only",
 				state.PID, connectHost(state.Host), state.APIPort)
 			client := newClient(apiURL(connectHost(state.Host), state.APIPort), identity, 15*time.Second, opts.apiToken)
@@ -453,9 +463,9 @@ func runStart(opts options, stdout, stderr io.Writer) int {
 			return printStatus(state, wallet, stdout, stderr, opts.json, opts.apiToken)
 		}
 		fmt.Fprintf(stderr,
-			"[sanup] a node process (pid %d) already exists for %s but does not answer on http://%s:%d\n"+
+			"[sanup] a node process (pid %d) already exists for %s but its health check failed on http://%s:%d: %s\n"+
 				"        inspect %s or stop it with: sanup --data-dir %s --stop\n",
-			state.PID, dataDir, connectHost(state.Host), state.APIPort, state.LogFile, dataDir)
+			state.PID, dataDir, connectHost(state.Host), state.APIPort, detail, state.LogFile, dataDir)
 		return 1
 	}
 
@@ -503,6 +513,10 @@ func runStart(opts options, stdout, stderr io.Writer) int {
 		logf(stdout, "genesis: pinned fingerprint %s", pinned)
 	}
 
+	expectedChainID := envValue(env, "SAN_CHAIN_ID")
+	if expectedChainID == "" {
+		expectedChainID = opts.chainID
+	}
 	newState := nodeState{
 		Address:        wallet,
 		PublicKey:      identity.PublicKeyHex(),
@@ -511,7 +525,7 @@ func runStart(opts options, stdout, stderr io.Writer) int {
 		P2PPort:        ports.P2P,
 		PeerPort:       ports.Peer,
 		ControllerPort: ports.Controller,
-		ChainID:        opts.chainID,
+		ChainID:        expectedChainID,
 		StartedAt:      nowSeconds(),
 		Seed:           seed,
 		TLS:            opts.tlsCert != "" && opts.tlsKey != "",
@@ -524,7 +538,8 @@ func runStart(opts options, stdout, stderr io.Writer) int {
 	// status; it is the tail of runStart for both foreground and detached
 	// children.
 	reconcileAfterStart := func(current nodeState) int {
-		if err := waitHealthy(dial, ports.API, opts.timeout, opts.apiToken); err != nil {
+		if err := waitHealthyIdentity(dial, ports.API, opts.timeout, opts.apiToken,
+			expectedChainID, identity.PublicKeyHex(), current.PID); err != nil {
 			fmt.Fprintf(stderr, "[sanup] error: %v (log %s)\n", err, current.LogFile)
 			return 1
 		}
@@ -580,7 +595,8 @@ func runStart(opts options, stdout, stderr io.Writer) int {
 	}
 	logf(stdout, "started sannode (pid %d, log %s)", pid, logFile)
 
-	if err := waitHealthy(dial, ports.API, opts.timeout, opts.apiToken); err != nil {
+	if err := waitHealthyIdentity(dial, ports.API, opts.timeout, opts.apiToken,
+		expectedChainID, identity.PublicKeyHex(), pid); err != nil {
 		fmt.Fprintf(stderr, "[sanup] error: %v; inspect %s\n", err, logFile)
 		killProcess(pid)
 		if !waitProcessExit(pid, 5*time.Second) {

@@ -89,9 +89,14 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tip := node.Tip()
+	publicKey := ""
+	if identity := node.Identity(); identity != nil {
+		publicKey = identity.PublicKeyHex()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":           "ok",
 		"chain_id":         node.ChainID(),
+		"public_key":       publicKey,
 		"schema_version":   ledger.SchemaVersion,
 		"height":           tip.Index,
 		"tip_hash":         tip.CurrentBlockHash,

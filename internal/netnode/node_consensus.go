@@ -977,20 +977,41 @@ func (n *Node) maybeProduceFromPool() {
 	n.gossipBlock(block)
 }
 
-// RequestMempool asks a peer for its mempool.
+// RequestMempool asks a peer for its mempool. With a nil peer it queries every
+// known peer (bounded) instead of only the single outgoing peer, so a
+// transaction pooled on a non-proposer node cannot stay stranded there after a
+// best-effort gossip failure.
 func (n *Node) RequestMempool(ctx context.Context, peer map[string]any) int {
-	if peer == nil {
-		n.mu.Lock()
-		if n.outgoingNode != nil {
-			peer = n.outgoingNode
-		} else if len(n.PEERS) > 0 {
-			peer = n.PEERS[0]
+	if peer != nil {
+		return n.requestMempoolFromPeer(ctx, peer)
+	}
+	n.mu.Lock()
+	targets := make([]map[string]any, 0, len(n.PEERS)+1)
+	if n.outgoingNode != nil {
+		targets = append(targets, n.outgoingNode)
+	}
+	targets = append(targets, n.PEERS...)
+	n.mu.Unlock()
+	seen := map[string]bool{}
+	accepted := 0
+	for _, target := range targets {
+		if target == nil {
+			continue
 		}
-		n.mu.Unlock()
+		label := PeerLabel(target)
+		if seen[label] {
+			continue
+		}
+		seen[label] = true
+		if len(seen) > 8 {
+			break
+		}
+		accepted += n.requestMempoolFromPeer(ctx, target)
 	}
-	if peer == nil {
-		return 0
-	}
+	return accepted
+}
+
+func (n *Node) requestMempoolFromPeer(ctx context.Context, peer map[string]any) int {
 	stream, err := OpenSession(ctx, n, peer, "peer_port", n.sessionTimeout())
 	if err != nil {
 		log.Printf("Mempool request failed: %v", err)

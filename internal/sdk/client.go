@@ -325,6 +325,11 @@ func (c *SanClient) Receipt(blockIndex, txIndex int64) (map[string]any, error) {
 	return c.getObject(fmt.Sprintf("/receipt/%d/%d", blockIndex, txIndex))
 }
 
+// Block returns the stored block at a height (header, hash and state root).
+func (c *SanClient) Block(index int64) (map[string]any, error) {
+	return c.getObject(fmt.Sprintf("/block/%d", index))
+}
+
 // Transaction returns a transaction, its block and its receipt.
 func (c *SanClient) Transaction(txID string) (map[string]any, error) {
 	return c.getObject("/tx/" + txID)
