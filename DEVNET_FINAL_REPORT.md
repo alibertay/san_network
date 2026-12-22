@@ -188,3 +188,39 @@ only after:
 
 SAN-014 itself is **FAIL / NO-GO** for release recommendation, with the
 deliverables in this file and `DEVNET_RUNBOOK.md` complete and evidence linked.
+
+## 8. Post-Report CI Follow-up (2026-12-22)
+
+After the original SAN-014 evidence capture, the main-branch CI run exposed
+three failures that were fixed in a follow-up commit:
+
+- **gosec G303**: the devnet port cursor is now written atomically via
+  `os.CreateTemp` + chmod 0600 + rename (`internal/devnet/devnet.go`).
+- **ruff I001**: import order in `tools/pena_parity_driver.py` fixed.
+- **Linux short-soak checkpoint convergence**: the round clock is now derived
+  from the parent tip timestamp rather than each node's local first-seen time
+  (Go + Python), vote locking prevents a validator from voting on a conflicting
+  branch across heights, and the isolated devnet harness runs its anti-entropy
+  peer-health loop every 2s (production default unchanged).
+
+Re-verification on this follow-up change:
+
+- WSL2 Linux two consecutive `sansoak --short --nodes 3` runs: 0 failures
+  each (62 and 65 cycles; 7 and 8 checkpoint samples converged; final state
+  roots equal, height/finality spread 0).
+- WSL2 Linux `CGO_ENABLED=1 go run ./cmd/sandevnetcheck --strict`: **16/16
+  checks PASS**, including `sansoak soak`, LMDB persistence and 10-node startup.
+- WSL2 Linux `CGO_ENABLED=1 go run ./cmd/sandevnetcheck --quick`: **PASS**
+  (14 PASS / 2 quick SKIPs); WSL2 Linux `go run ./cmd/sane2e`: **6/6 PASS**.
+- Windows `go test ./... -count=1`, `go vet ./...`, `gofmt -l .`, gosec
+  allowlist run, `ruff check .`, `mypy`, Python unit/asm/smoke tests and WSL
+  race checks all pass.
+- WSL2 Linux `-race ./internal/netnode ./internal/ledger ./internal/api
+  ./internal/sdk` passes.
+
+The recommendation remains **NO-GO** because SAN-013's required 2h/24h soaks
+are still unexecuted (G7 BLOCKED), mixed-OS networking remains blocked by the
+WSL2 firewall/NAT (G4 BLOCKED), and operator compatibility/security sign-off is
+still required. The transient Linux checkpoint convergence blocker is now
+resolved in repeated local evidence; it should still be re-confirmed in the
+full-duration soak before launch.

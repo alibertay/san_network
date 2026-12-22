@@ -47,14 +47,17 @@ func (n *Node) expectedProposer(height int64, active map[string]int64, round int
 	return ranked[index]
 }
 
-// currentRound advances the proposer round as timeouts elapse. The caller
-// must hold n.mu.
+// currentRound advances the proposer round as timeouts elapse. Once the chain
+// has a timestamped tip, the round is derived from the tip timestamp so every
+// node holding the same parent agrees on the active round and proposer. Local
+// start time is only used for the genesis fallback, where no chain timestamp
+// exists yet. The caller must hold n.mu.
 func (n *Node) currentRoundLocked(height int64) int64 {
 	now := timeNow()
 	state := n.proposerState
 	if state == nil || state.Height != height {
-		n.proposerState = &proposerRoundState{Height: height, Round: 0, Started: now}
-		return 0
+		state = &proposerRoundState{Height: height, Round: 0, Started: now}
+		n.proposerState = state
 	}
 	active := n.blockchain.ActiveValidators()
 	capRounds := int64(len(active))
@@ -68,7 +71,16 @@ func (n *Node) currentRoundLocked(height int64) int64 {
 	if timeout < 0.1 {
 		timeout = 0.1
 	}
-	elapsed := now.Sub(state.Started).Seconds()
+	tip := n.blockchain.Tip()
+	var elapsed float64
+	if height == tip.Index+1 && tip.Index > 0 && tip.TimestampFloat() > 0 {
+		elapsed = nowSeconds() - (tip.TimestampFloat() + n.blockchain.MinBlockInterval())
+		if elapsed < 0 {
+			elapsed = 0
+		}
+	} else {
+		elapsed = now.Sub(state.Started).Seconds()
+	}
 	advance := int64(elapsed / timeout)
 	if advance > capRounds-1 {
 		advance = capRounds - 1
@@ -113,11 +125,27 @@ func (n *Node) maybeVote(block *ledger.Block) {
 	n.mu.Lock()
 	active := n.blockchain.ActiveValidators()
 	_, isActive := active[address]
-	n.mu.Unlock()
 	if !isActive {
+		n.mu.Unlock()
 		log.Printf("Not voting for block %d: not an active validator", block.Index)
 		return
 	}
+	if block.Index <= n.finalizedHeight {
+		n.mu.Unlock()
+		return
+	}
+	// Vote lock: never vote for a branch that conflicts with our own
+	// unfinalized vote at an earlier height. Without this, a validator that
+	// reorged to a longer branch could vote at height H+1 on a branch whose
+	// ancestor at H conflicts with its earlier vote, allowing two conflicting
+	// blocks to reach 2/3 finality on different nodes.
+	if conflictHeight, conflictHash := n.conflictingOwnVoteLocked(address, block.Index); conflictHeight > 0 {
+		n.mu.Unlock()
+		log.Printf("Not voting for block %d: own vote at height %d is on another branch (%s)",
+			block.Index, conflictHeight, conflictHash)
+		return
+	}
+	n.mu.Unlock()
 
 	vote := map[string]any{
 		"chain_id":   n.chainID,
@@ -132,6 +160,32 @@ func (n *Node) maybeVote(block *ledger.Block) {
 	}
 	vote["signature"] = n.identity.SignHex(payload)
 	n.handleFinalityVote(vote)
+}
+
+// conflictingOwnVoteLocked reports the first unfinalized earlier height where
+// this validator already voted for a block different from the ancestor of the
+// current canonical branch. The caller must hold n.mu.
+func (n *Node) conflictingOwnVoteLocked(address string, height int64) (int64, string) {
+	start := n.finalizedHeight + 1
+	if start < 1 {
+		start = 1
+	}
+	for candidateHeight := start; candidateHeight < height; candidateHeight++ {
+		ancestor := n.blockAt(candidateHeight)
+		if ancestor == nil {
+			continue
+		}
+		hashes := n.finalityVotes[candidateHeight]
+		for _, blockHash := range sortedVoteHashes(hashes) {
+			if blockHash == ancestor.CurrentBlockHash {
+				continue
+			}
+			if _, voted := hashes[blockHash][address]; voted {
+				return candidateHeight, blockHash
+			}
+		}
+	}
+	return 0, ""
 }
 
 // flushPendingVotes votes for every committed height not voted on yet.

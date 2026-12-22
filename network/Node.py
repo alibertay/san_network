@@ -1219,17 +1219,29 @@ class Node:
         return ranked[(base + int(round)) % len(ranked)]
 
     def _current_round(self, height: int) -> int:
-        """Round number for a height; advances as proposer timeouts elapse."""
+        """Round number for a height; advances as proposer timeouts elapse.
+
+        Once the chain has a timestamped tip, derive the round from the tip
+        timestamp so every node holding the same parent agrees on the active
+        round and proposer. Local start time is only the genesis fallback.
+        """
         now = time.monotonic()
         state = self._proposer_state
         if state is None or state["height"] != height:
-            self._proposer_state = {"height": height, "round": 0, "started": now}
-            return 0
+            state = {"height": height, "round": 0, "started": now}
+            self._proposer_state = state
 
         active = self.blockchain.active_validators()
         cap = max(int(self.config.max_proposer_rounds), len(active), 1)
-        elapsed = now - state["started"]
-        advance = int(elapsed // max(self.blockchain.proposer_timeout, 0.1))
+        timeout = max(self.blockchain.proposer_timeout, 0.1)
+        tip = self.blockchain.tip
+        if height == tip.index + 1 and tip.index > 0 and tip.timestamp > 0:
+            elapsed = time.time() - (tip.timestamp + self.blockchain.min_block_interval)
+            if elapsed < 0:
+                elapsed = 0.0
+        else:
+            elapsed = now - state["started"]
+        advance = int(elapsed // timeout)
         round_ = min(advance, cap - 1)
         if round_ > state["round"]:
             state["round"] = round_
@@ -1568,6 +1580,21 @@ class Node:
     # Finality (2/3 of the active stake)
     # ------------------------------------------------------------------ #
 
+    def _conflicting_own_vote(self, address: str, height: int) -> tuple[int, str] | None:
+        """First unfinalized earlier height where our vote is on another branch."""
+        start = max(self.finalized_height + 1, 1)
+        for candidate_height in range(start, height):
+            ancestor = self.block_at(candidate_height)
+            if ancestor is None:
+                continue
+            height_votes = self._finality_votes.get(candidate_height, {})
+            for block_hash in sorted(height_votes):
+                if block_hash == ancestor.current_block_hash:
+                    continue
+                if address in height_votes[block_hash]:
+                    return candidate_height, block_hash
+        return None
+
     async def _maybe_vote(self, block: Block) -> None:
         """If this node is an active validator, vote for the new block.
 
@@ -1580,6 +1607,21 @@ class Node:
             return
         if address not in self.blockchain.active_validators():
             logger.debug("Not voting for block %s: not an active validator", block.index)
+            return
+        if block.index <= self.finalized_height:
+            return
+        # Vote lock: never vote for a branch that conflicts with our own
+        # unfinalized vote at an earlier height, otherwise conflicting blocks
+        # at consecutive heights could reach 2/3 on different nodes.
+        conflict = self._conflicting_own_vote(address, block.index)
+        if conflict is not None:
+            conflict_height, conflict_hash = conflict
+            logger.warning(
+                "Not voting for block %s: own vote at height %s is on another branch (%s)",
+                block.index,
+                conflict_height,
+                conflict_hash,
+            )
             return
 
         vote = {

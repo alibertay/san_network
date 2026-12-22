@@ -9,7 +9,7 @@ sys.path.insert(0, sys.argv[1])
 
 from blockchain.merkle import state_root as compute_state_root  # noqa: E402
 from SANVM.ContractManager import ContractManager  # noqa: E402
-from SANVM.pena_parser import compile_pena, PenaParser  # noqa: E402
+from SANVM.pena_parser import PenaParser, compile_pena  # noqa: E402
 from SANVM.Storage import Storage  # noqa: E402
 from SANVM.VM import SANVirtualMachine  # noqa: E402
 from utils import canonical  # noqa: E402

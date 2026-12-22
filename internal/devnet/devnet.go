@@ -78,6 +78,10 @@ func New(root, tempBase string, logf func(format string, args ...any)) (*Harness
 			// Keep isolated devnets away from unrelated nodes on the default
 			// ports (8000/8770) that may be running on the same host.
 			"SAN_DISCOVERY_PROBE=0",
+			// Local devnets produce blocks on demand and must recover missed
+			// gossip well before the proposer timeout; the production default
+			// of 30s is too slow for the 6s round clock.
+			"SAN_PEER_CHECK_INTERVAL=2",
 		),
 		Logf: logf,
 	}
@@ -390,10 +394,40 @@ func allocatePorts(count int) ([]int, error) {
 	if next >= devnetPortRangeEnd {
 		next = devnetPortRangeStart
 	}
-	if writeErr := os.WriteFile(statePath, []byte(strconv.Itoa(next)), 0o600); writeErr != nil {
+	if writeErr := writePortCursor(statePath, next); writeErr != nil {
 		return nil, fmt.Errorf("cannot record the devnet port cursor: %w", writeErr)
 	}
 	return ports, nil
+}
+
+func writePortCursor(statePath string, next int) error {
+	tempFile, err := os.CreateTemp(filepath.Dir(statePath), ".san-devnet-ports-*.tmp")
+	if err != nil {
+		return err
+	}
+	tempPath := tempFile.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tempPath)
+		}
+	}()
+	if err := tempFile.Chmod(0o600); err != nil {
+		_ = tempFile.Close()
+		return err
+	}
+	if _, err := tempFile.WriteString(strconv.Itoa(next)); err != nil {
+		_ = tempFile.Close()
+		return err
+	}
+	if err := tempFile.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tempPath, statePath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func acquirePortLock(path string, timeout time.Duration) (func(), error) {

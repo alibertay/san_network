@@ -159,12 +159,19 @@ Each node keeps local per-height round state
 ```
 timeout   = max(proposer_timeout_ms / 1000, 0.1)          # default 6.0 s
 capRounds = max(max_proposer_rounds, len(active), 1)      # default >= 16
-advance   = floor((now - started) / timeout)
+# Once the parent tip has a timestamp (height > 0, timestamp > 0):
+anchor    = max(now - (tip.timestamp + min_block_interval), 0)
+# Genesis fallback only (height 0 / timestamp 0):
+anchor    = now - started
+advance   = floor(anchor / timeout)
 round     = min(advance, capRounds - 1)
 ```
 
-The round only ever moves forward for a height, and the state is reset when a
-new height is proposed (`proposerState` is cleared once `Height <= tip`).
+For any non-genesis tip, the round is therefore derived from the shared parent
+timestamp rather than each node's first local observation, so nodes holding the
+same parent agree on the active round/proposer. The round only ever moves
+forward for a height, and the state is reset when a new height is proposed
+(`proposerState` is cleared once `Height <= tip`).
 `max_proposer_rounds` is genesis/proposal parameter
 `SAN_MAX_PROPOSER_ROUNDS` (default 16). The effective bound is the larger of
 that value and the number of active validators, so a large validator set
@@ -398,6 +405,13 @@ the canonical chain.
   `finalitySets[height] = active_validators_for(height)`
   (`commitBlock`, `node_state.go:1050`). Staking changes later cannot
   re-weight an old height.
+* Vote lock: `maybeVote` refuses to vote on a branch whose ancestor at any
+  unfinalized earlier height conflicts with this validator's own recorded vote
+  (`conflictingOwnVoteLocked`; Python `_conflicting_own_vote`). This prevents
+  conflicting blocks at consecutive heights from reaching 2/3 finality on
+  different nodes after a reorg; the lock clears once finality advances past
+  the conflicting height. Same-height equivocation is still recorded as
+  evidence/dropped by `handleFinalityVote`.
 * `rebroadcastOwnVotes` re-sends a node's own not-yet-finalized votes in the
   window `height > max(finalized - 8, tip - 64, 0)` on each health-check
   cycle, so a dropped gossip does not stall finality.

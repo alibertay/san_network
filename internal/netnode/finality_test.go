@@ -110,6 +110,39 @@ func TestConflictingVotesRecordEvidenceAndFinalizeOneHash(t *testing.T) {
 	}
 }
 
+// TestVoteLockPreventsVotingOnConflictingBranch pins that a validator which
+// already voted at an earlier height cannot vote on a branch whose ancestor at
+// that height conflicts with its own vote.
+func TestVoteLockPreventsVotingOnConflictingBranch(t *testing.T) {
+	vs := newValidatorSet(t, 3)
+	node := vs.node
+	block := commitProposal(t, node, vs.ids[0], nil)
+
+	node.maybeVote(block)
+	node.mu.Lock()
+	_, voted := node.finalityVotes[block.Index][block.CurrentBlockHash][vs.addrs[0]]
+	node.mu.Unlock()
+	if !voted {
+		t.Fatalf("validator did not cast a vote when no earlier conflicting vote existed")
+	}
+
+	other := newValidatorSet(t, 3)
+	otherBlock := commitProposal(t, other.node, other.ids[0], nil)
+	conflictHash := strings.Repeat("ab", 32)
+	other.node.mu.Lock()
+	other.node.finalityVotes[1] = map[string]map[string]map[string]any{
+		conflictHash: {other.addrs[0]: {"height": int64(1)}},
+	}
+	other.node.mu.Unlock()
+	other.node.maybeVote(otherBlock)
+	other.node.mu.Lock()
+	_, votedAfterLock := other.node.finalityVotes[otherBlock.Index][otherBlock.CurrentBlockHash][other.addrs[0]]
+	other.node.mu.Unlock()
+	if votedAfterLock {
+		t.Fatalf("validator voted at height %d despite an unfinalized conflicting vote at height 1", otherBlock.Index)
+	}
+}
+
 // TestVotesForNonCanonicalHashDoNotFinalize covers votes naming a hash that is
 // not the canonical block at that height.
 func TestVotesForNonCanonicalHashDoNotFinalize(t *testing.T) {

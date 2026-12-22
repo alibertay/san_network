@@ -93,8 +93,11 @@ func TestRoundAdvancementAndCap(t *testing.T) {
 	node.proposerState = &proposerRoundState{
 		Height:  height,
 		Round:   0,
-		Started: time.Now().Add(-time.Duration((3*timeout + 0.5) * float64(time.Second))),
+		Started: time.Now(),
 	}
+	// The round clock is anchored to the timestamped parent so every node
+	// holding the same tip derives the same round.
+	node.blockchain.Tip().Timestamp = nowSeconds() - (3.5 * timeout)
 	advanced := node.currentRoundLocked(height)
 	node.mu.Unlock()
 	if advanced != 3 {
@@ -102,7 +105,7 @@ func TestRoundAdvancementAndCap(t *testing.T) {
 	}
 
 	node.mu.Lock()
-	node.proposerState.Started = time.Now().Add(-time.Hour)
+	node.blockchain.Tip().Timestamp = nowSeconds() - 3600
 	capped := node.currentRoundLocked(height)
 	node.mu.Unlock()
 	if capped != 15 {
