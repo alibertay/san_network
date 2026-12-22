@@ -644,7 +644,7 @@ func (n *Node) simulateBlock(block *ledger.Block, apply bool) map[string]any {
 		totalTips += fee - refund - burned
 
 		serialized, _ := ledger.SerializeMessage(tx)
-		receipts = append(receipts, map[string]any{
+		receipt := map[string]any{
 			"tx_index":  int64(txIndex),
 			"tx_id":     digestHex(serialized),
 			"sender":    senderAddress,
@@ -653,7 +653,11 @@ func (n *Node) simulateBlock(block *ledger.Block, apply bool) map[string]any {
 			"gas_limit": gasLimit,
 			"failure":   execution["error"],
 			"logs":      execution["logs"],
-		})
+		}
+		if returnValue, present := execution["return_value"]; present {
+			receipt["return_value"] = returnValue
+		}
+		receipts = append(receipts, receipt)
 
 		if command := validatorCommandOf(tx); command != nil {
 			burnedStake, ok := n.applyValidatorCommand(tx, command, senderAddress, block.Index, balances, validators)
@@ -1016,14 +1020,16 @@ func (n *Node) runTxExecution(vm *sanvm.VM, storage *sanvm.Storage, tx map[strin
 		contractID, _ := contractCode["contract_id"].(string)
 		functionName, _ := contractCode["function_name"].(string)
 		params, _ := contractCode["params"].([]any)
-		if _, err := vm.CallContractFunction(contractID, functionName, params, &gasLimit); err != nil {
+		returnValue, err := vm.CallContractFunction(contractID, functionName, params, &gasLimit)
+		if err != nil {
 			return fail(err.Error())
 		}
 		return map[string]any{
-			"gas_used": vm.ContractManager.LastGasUsed,
-			"status":   "success",
-			"error":    nil,
-			"logs":     logsToAny(vm.ContractManager.LastLogs),
+			"gas_used":     vm.ContractManager.LastGasUsed,
+			"status":       "success",
+			"error":        nil,
+			"logs":         logsToAny(vm.ContractManager.LastLogs),
+			"return_value": returnValue,
 		}
 	default:
 		return fail(fmt.Sprintf("Unknown contract command: %q", command))

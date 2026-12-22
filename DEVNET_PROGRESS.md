@@ -88,3 +88,23 @@ Statuses: TODO, IN_PROGRESS, BLOCKED, PASS, FAIL. PASS requires evidence; a bloc
 - **Compatibility impact / consensus note:** this is a compiler output change for newly compiled PENA containing print/statement calls (`POP` added, gas +1 per statement). Old stored assembly bytecode remains compatible. Re-executing historical blocks that contain `pena_code` deploys of print-using contracts would compile differently than before, so this must be treated as an intentional consensus-visible fix for a pre-launch devnet; it is documented here and in `DEVNET_FINAL_REPORT.md` (SAN-014). Existing chain data files were not modified, and no migration was applied.
 - **Remaining risks / blockers:** historical replay equivalence for pre-fix print-using deployments requires a versioned compiler/VM decision if an already-public network existed; none is launched. `tools/parity_fixtures.py` still emits random keys in unrelated sections, so fixture refresh was applied narrowly.
 - **Next task:** SAN-005.
+
+## SAN-005 — Fix SANRC721 transfer return semantics (P0)
+
+- **Status:** PASS
+- **Baseline commit / tested commit:** `d21eb68` / working tree below
+- **Reproduction and root cause:** direct analysis of `PENA/examples/SANRC721/SANRC721.pena:107-149` showed the contract logic itself was correct (`_transfer` returns 1 after printing `TRANSFER_OK`, `transferFrom` assigns `result = _transfer(...)` and returns it). The observed `0` return and unchanged preview were caused by the SAN-004 compiler stack leak (`print` left `"TRANSFER_OK..."` above the return value); after SAN-004, both Go and Python return 1 and persist the new owner. The on-chain receipt additionally lacked the numeric call return value (`runTxExecution` discarded `CallContractFunction`'s result in Go and Python), which is why the review could only inspect receipt status/logs.
+- **Changed files:** `internal/netnode/node_state.go`, `network/Node.py` (preserve and expose `return_value` in contract-run receipts), `internal/sanvm/sanrc721_test.go` (new direct VM tests), `internal/netnode/sanrc721_receipt_test.go` (new on-chain test), `tests/test_units.py` (Python direct and on-chain tests).
+- **Regression tests:**
+  - Go direct VM: `TestSANRC721TransferFromReturnsSuccessAndUpdatesStateOnce`, `TestSANRC721TransferFromApprovedOperator` (per-token approve and setApprovalForAll operator paths), `TestSANRC721FailedTransfersReturnZeroAndLeaveState` (unauthorized, nonexistent token, empty recipient).
+  - Python direct VM: `test_sanrc721_transfer_from_returns_success_and_updates_state_once`, `test_sanrc721_approved_operator_and_operator_for_all`, `test_sanrc721_failed_transfers_return_zero_and_leave_state`.
+  - On-chain Go: `TestSANRC721OnChainReceiptAndReturnValue` (receipt status/success, `return_value`, event log, owner/balances/approval via queries, failed transfer result 0 and no state change).
+  - On-chain Python: `test_sanrc721_python_onchain_receipt_return_value_and_state` (same successful and unauthorized transfer receipt/state assertions).
+- **Commands and exit codes:**
+  - `go test ./internal/sanvm -run TestSANRC721 -count=1` → exit **0**; `pytest tests/test_units.py -k sanrc721` → exit **0**.
+  - `go test ./internal/netnode -run TestSANRC721OnChainReceiptAndReturnValue -count=1` → exit **0**; `pytest tests/test_units.py -k sanrc721_python_onchain -q` → exit **0**.
+  - Regression: `go test ./internal/netnode ./internal/sanvm ./internal/api ./internal/parity -count=1` → exit **0**; `pytest tests/test_units.py tests/test_asm.py -q` → exit **0** (92 tests).
+- **Actual results / evidence paths:** `docs/devnet-evidence/SAN-005-*.log` (direct Go/Python, on-chain Go/Python, regression logs). Successful transfer returns 1 in both VMs and on-chain; state changes exactly once; unauthorized/nonexistent/invalid-recipient return 0 with the contract's specified events and no unintended state change (failed calls are contract-level failures, not REVERT-style rollbacks, matching existing SANRC721 error contract).
+- **Compatibility impact:** receipt schema gains an optional `return_value` field for contract `run` receipts (absent for transfer/raw-bytecode/deploy/failed receipts); persisted receipt bytes change for new blocks only and receipts are not part of block hashes/state roots. Existing APIs remain backward compatible; contract ABI unchanged.
+- **Remaining risks / blockers:** explicit cross-VM differential comparison of contract calls is added in SAN-007. Old SANRC721 deployments compiled before SAN-004 remain affected unless redeployed.
+- **Next task:** SAN-006.

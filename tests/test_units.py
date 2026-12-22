@@ -1,4 +1,4 @@
-"""Fast unit tests: money, transactions, blocks, VM/PENA, contracts, identity."""
+﻿"""Fast unit tests: money, transactions, blocks, VM/PENA, contracts, identity."""
 import asyncio
 import json
 import sys
@@ -1659,3 +1659,142 @@ def test_top_level_print_leaves_no_stack_residue():
     vm.run(PenaParser().parse('print("top")'))
     assert vm.stack == []
     assert [entry["value"] for entry in vm.logs] == ["top"]
+
+# ---------------------------------------------------------------------- #
+# SANRC721 transfer semantics (Go/Python parity)
+# ---------------------------------------------------------------------- #
+
+def _deploy_sanrc721(owner="owner", alice="alice"):
+    source = (
+        Path(__file__).resolve().parent.parent
+        / "PENA" / "examples" / "SANRC721" / "SANRC721.pena"
+    ).read_text(encoding="utf-8")
+    manager = ContractManager(Storage())
+    manager.deploy_contract("sanrc721", PenaParser().parse(source))
+
+    def call(function, *args):
+        result = manager.call_contract_function("sanrc721", function, list(args))
+        return result
+
+    assert call("init", "SAN NFT", "SANRC721", owner) is None
+    assert call("mint", owner, alice, 1) == 1
+    return manager, call
+
+
+def _last_event(manager):
+    assert manager.last_logs
+    return manager.last_logs[-1]["value"]
+
+
+def test_sanrc721_transfer_from_returns_success_and_updates_state_once():
+    manager, call = _deploy_sanrc721()
+    assert call("transferFrom", "alice", "alice", "bob", 1) == 1
+    assert _last_event(manager) == "TRANSFER_OK: alice -> bob"
+    assert call("balanceOf", "alice") == 0
+    assert call("balanceOf", "bob") == 1
+    assert call("ownerOf", 1) == "bob"
+    assert call("getApproved", 1) == ""
+    assert call("transferFrom", "bob", "bob", "carol", 1) == 1
+    assert call("balanceOf", "bob") == 0
+    assert call("balanceOf", "carol") == 1
+    assert call("ownerOf", 1) == "carol"
+
+
+def test_sanrc721_approved_operator_and_operator_for_all():
+    manager, call = _deploy_sanrc721()
+    assert call("approve", "alice", "carol", 1) == 1
+    assert _last_event(manager) == "APPROVE_OK: carol"
+    assert call("getApproved", 1) == "carol"
+    assert call("transferFrom", "carol", "alice", "bob", 1) == 1
+    assert _last_event(manager) == "TRANSFER_OK: alice -> bob"
+    assert call("getApproved", 1) == ""
+    assert call("balanceOf", "bob") == 1
+
+    assert call("mint", "owner", "alice", 2) == 1
+    assert call("setApprovalForAll", "alice", "carol", 1) == 1
+    assert call("isApprovedForAll", "alice", "carol") == 1
+    assert call("transferFrom", "carol", "alice", "bob", 2) == 1
+    assert call("isApprovedForAll", "alice", "carol") == 1
+    assert call("balanceOf", "bob") == 2
+
+
+def test_sanrc721_failed_transfers_return_zero_and_leave_state():
+    manager, call = _deploy_sanrc721()
+    assert call("transferFrom", "bob", "alice", "bob", 1) == 0
+    assert _last_event(manager) == "TRANSFER_FROM_FAILED: NOT_AUTHORIZED"
+    assert call("ownerOf", 1) == "alice"
+    assert call("balanceOf", "alice") == 1
+    assert call("balanceOf", "bob") == 0
+
+    assert call("transferFrom", "alice", "alice", "bob", 999) == 0
+    assert _last_event(manager) == "TRANSFER_FROM_FAILED: NOT_AUTHORIZED"
+    assert call("ownerOf", 999) == ""
+    assert _last_event(manager) == "OWNER_OF_FAILED: NOT_MINTED"
+
+    assert call("mint", "owner", "alice", 2) == 1
+    assert call("transferFrom", "alice", "alice", "", 2) == 0
+    assert _last_event(manager) == "TRANSFER_FAILED: INVALID_RECIPIENT"
+    assert call("ownerOf", 2) == "alice"
+    assert call("balanceOf", "alice") == 2
+    assert call("balanceOf", "") == 0
+
+
+def test_sanrc721_python_onchain_receipt_return_value_and_state():
+    sender_public, sender_private = crypto.generate_keypair()
+    validator_identity = NodeIdentity.generate()
+    allocations = {
+        sender_public.hex(): 1_000_000 * SAN_BASE,
+        validator_identity.public_key_hex: 1_000_000 * SAN_BASE,
+    }
+    node = Node(
+        NodeConfig(
+            chain_id=CHAIN_ID,
+            genesis_allocations=allocations,
+            block_threshold_fee=0.0001,
+        ),
+        identity=validator_identity,
+    )
+    source = (
+        Path(__file__).resolve().parent.parent
+        / "PENA" / "examples" / "SANRC721" / "SANRC721.pena"
+    ).read_text(encoding="utf-8")
+
+    def submit(nonce, contract_code):
+        result = asyncio_run(
+            node.submit_transaction(
+                signed_payload_from(
+                    sender_public,
+                    sender_private,
+                    nonce,
+                    gas_limit=2_000_000,
+                    gas_price=1,
+                    contract_code=contract_code,
+                )
+            )
+        )
+        assert result["status"] == "committed", result
+        return node.get_transaction(result["tx_id"])["receipt"]
+
+    submit(0, {"command": "deploy", "contract_id": "sanrc721", "pena_code": source})
+    submit(1, {"command": "run", "contract_id": "sanrc721", "function_name": "init",
+               "params": ["SAN NFT", "SANRC721", "owner"]})
+    submit(2, {"command": "run", "contract_id": "sanrc721", "function_name": "mint",
+               "params": ["owner", "alice", 1]})
+    assert node.query_contract("sanrc721", "ownerOf", [1]) == "alice"
+
+    receipt = submit(3, {"command": "run", "contract_id": "sanrc721", "function_name": "transferFrom",
+                         "params": ["alice", "alice", "bob", 1]})
+    assert receipt["status"] == "success"
+    assert receipt["return_value"] == 1
+    assert receipt["logs"][-1]["value"] == "TRANSFER_OK: alice -> bob"
+    assert node.query_contract("sanrc721", "ownerOf", [1]) == "bob"
+    assert node.query_contract("sanrc721", "balanceOf", ["alice"]) == 0
+    assert node.query_contract("sanrc721", "balanceOf", ["bob"]) == 1
+    assert node.query_contract("sanrc721", "getApproved", [1]) == ""
+
+    failed = submit(4, {"command": "run", "contract_id": "sanrc721", "function_name": "transferFrom",
+                        "params": ["carol", "bob", "carol", 1]})
+    assert failed["status"] == "success"
+    assert failed["return_value"] == 0
+    assert failed["logs"][-1]["value"].endswith("NOT_AUTHORIZED")
+    assert node.query_contract("sanrc721", "ownerOf", [1]) == "bob"

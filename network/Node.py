@@ -1361,18 +1361,19 @@ class Node:
             total_burned += burned
             total_tips += fee - refund - burned
 
-            receipts.append(
-                {
-                    "tx_index": tx_index,
-                    "tx_id": hashlib.sha256(Transaction.serialize_message(tx)).hexdigest(),
-                    "sender": sender_address,
-                    "status": execution["status"],
-                    "gas_used": gas_used,
-                    "gas_limit": gas_limit,
-                    "failure": execution.get("error"),
-                    "logs": execution.get("logs", []),
-                }
-            )
+            receipt = {
+                "tx_index": tx_index,
+                "tx_id": hashlib.sha256(Transaction.serialize_message(tx)).hexdigest(),
+                "sender": sender_address,
+                "status": execution["status"],
+                "gas_used": gas_used,
+                "gas_limit": gas_limit,
+                "failure": execution.get("error"),
+                "logs": execution.get("logs", []),
+            }
+            if "return_value" in execution:
+                receipt["return_value"] = execution["return_value"]
+            receipts.append(receipt)
 
             command = Transaction.validator_command_of(tx)
             if command is not None:
@@ -1882,7 +1883,7 @@ class Node:
                 }
 
             if command == "run":
-                vm.call_contract_function(
+                return_value = vm.call_contract_function(
                     contract_code["contract_id"],
                     contract_code["function_name"],
                     contract_code.get("params", []),
@@ -1893,6 +1894,7 @@ class Node:
                     "status": "success",
                     "error": None,
                     "logs": list(vm.contract_manager.last_logs),
+                    "return_value": return_value,
                 }
 
             raise VMError(f"Unknown contract command: {command!r}")
