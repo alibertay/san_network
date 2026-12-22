@@ -751,10 +751,29 @@ func (n *Node) gossipBlock(block *ledger.Block) {
 		wait.Add(1)
 		go func(target map[string]any) {
 			defer wait.Done()
-			n.sendToPeer(context.Background(), target, "p2p_port", string(message))
+			n.sendGossip(target, "p2p_port", string(message))
 		}(peer)
 	}
 	wait.Wait()
+}
+
+// sendGossip delivers one best-effort gossip message with a bounded per-peer
+// timeout and a single retry. One-shot session handshakes can transiently fail
+// under load; a lost block/tx gossip previously forced waiting for the 30s
+// anti-entropy loop and could trigger unnecessary proposer-round forks.
+func (n *Node) sendGossip(target map[string]any, portKey, message string) bool {
+	for attempt := 0; attempt < 2; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		ok := n.sendToPeer(ctx, target, portKey, message)
+		cancel()
+		if ok {
+			return true
+		}
+		if attempt == 0 {
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	return false
 }
 
 // BroadcastBlock broadcasts a locally produced block to every known peer.

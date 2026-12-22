@@ -1077,7 +1077,7 @@ func (n *Node) gossipTransaction(transaction *ledger.Transaction) {
 		wait.Add(1)
 		go func(target map[string]any) {
 			defer wait.Done()
-			n.sendToPeer(context.Background(), target, "peer_port", string(message))
+			n.sendGossip(target, "peer_port", string(message))
 		}(peer)
 	}
 	wait.Wait()
