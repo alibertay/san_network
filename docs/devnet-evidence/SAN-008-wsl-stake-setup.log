@@ -1,0 +1,9 @@
+﻿RUN1
+[soak] stake N1 submitted: status=pooled tx=b35e9a3e03872167fa212a2f188fac97acb75ac646aeac4cc5a5b499cd997fe6 block=<nil>
+[soak] devnet ready in 69.9s (3 nodes)
+RUN2
+[soak] stake N1 submitted: status=pooled tx=4a37942b15d8896cc84f9a00a9805116f4db9e99ad2f95329f4deabfa7324861 block=<nil>
+[soak] devnet ready in 71.1s (3 nodes)
+RUN3
+[soak] stake N1 submitted: status=pooled tx=4f4aae4e3fecfe010efa0c5200a7109fa9cb334128c86ec5c82e3c47a7ef841e block=<nil>
+[soak] devnet ready in 77.2s (3 nodes)

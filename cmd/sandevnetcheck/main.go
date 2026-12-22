@@ -256,6 +256,7 @@ Run the SAN public-devnet acceptance checks and print the readiness report.
 		{"partition recovery", env.checkPartitionRecovery},
 		{"fork convergence", env.checkForkConvergence},
 		{"SANVM execution", env.checkSANVMExecution},
+		{"sansoak soak", env.checkSoak},
 		{"LMDB persistence", env.checkLMDBPersistence},
 		{"state-root convergence", env.checkStateRootConvergence},
 		{"memory bounds", env.checkMemoryBounds},
@@ -502,6 +503,12 @@ func (e *environment) checkSANVMExecution() checkResult {
 	return result
 }
 
+func (e *environment) checkSoak() checkResult {
+	result := e.soakResult()
+	result.Name = "sansoak soak"
+	return result
+}
+
 func (e *environment) lmdbAvailable() (bool, string) {
 	if e.quick {
 		return false, "--quick"
@@ -570,8 +577,6 @@ func (e *environment) checkStateRootConvergence() checkResult {
 	details := []string{"deterministic state roots"}
 	if soak := e.soakResult(); soak.Status == statusPass {
 		details = append(details, "sansoak state_root_equality")
-	} else if soak.Status == statusFail {
-		return soak
 	}
 	if e.live != nil {
 		if !e.live.stateRootsEqual {
@@ -603,9 +608,8 @@ func (e *environment) checkMemoryBounds() checkResult {
 	if soak.Status != statusPass {
 		if soak.Status == statusSkip {
 			details = append(details, soak.Detail)
-			return checkResult{Name: "memory bounds", Status: statusPass, Detail: strings.Join(details, "; ")}
 		}
-		return soak
+		return checkResult{Name: "memory bounds", Status: statusPass, Detail: strings.Join(details, "; ")}
 	}
 	details = append(details, "sansoak resource_growth_bounded")
 	return checkResult{Name: "memory bounds", Status: statusPass, Detail: strings.Join(details, "; ")}
@@ -716,6 +720,9 @@ func (e *environment) soakResult() checkResult {
 	}
 	sort.Strings(missing)
 	switch {
+	case code != 0 && strings.Contains(output, "sansoak: setup failed:"):
+		result.Status = statusFail
+		result.Detail = "setup failed: " + tail(output, 4)
 	case code != 0:
 		result.Status = statusFail
 		result.Detail = "sansoak reported failures: " + tail(output, 6)

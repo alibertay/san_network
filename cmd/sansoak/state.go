@@ -130,7 +130,7 @@ func (s *soakState) startSpawnDevnet() error {
 		return fmt.Errorf("founder stake: %w", err)
 	}
 	s.nodes[0].stakePhase = 1
-	if err := s.waitActive(s.nodes[0], 60*time.Second); err != nil {
+	if err := s.waitActive(s.nodes[0], 120*time.Second); err != nil {
 		return fmt.Errorf("founder validator activation: %w", err)
 	}
 
@@ -195,15 +195,27 @@ func (s *soakState) fundAndDeploy() error {
 		if err := s.waitBalance(seed, node.wallet, 500, 60*time.Second); err != nil {
 			return fmt.Errorf("funding %s: %w", node.name, err)
 		}
+		if err := s.waitStakeReady(node, node.wallet, 500, 60*time.Second); err != nil {
+			return fmt.Errorf("funding %s: %w", node.name, err)
+		}
 	}
 	// Stake a second validator so validator-set changes and finality votes
-	// exercise more than one wallet.
+	// exercise more than one wallet. Verify the target node itself sees its
+	// funding and has synced a non-genesis height before submitting through
+	// that node; otherwise the tx can race the propagation and fail with
+	// "insufficient balance" (review finding 3).
 	stakeTarget := s.nodes[1]
-	if _, err := s.depositStake(stakeTarget, 100); err != nil {
+	if err := s.waitStakeReady(stakeTarget, stakeTarget.wallet, 500, 60*time.Second); err != nil {
+		return fmt.Errorf("stake %s readiness: %w", stakeTarget.name, err)
+	}
+	result, err := s.depositStake(stakeTarget, 100)
+	if err != nil {
 		return fmt.Errorf("stake %s: %w", stakeTarget.name, err)
 	}
+	s.runner.logf("stake %s submitted: status=%v tx=%v block=%v",
+		stakeTarget.name, result["status"], result["tx_id"], result["block_index"])
 	stakeTarget.stakePhase = 1
-	if err := s.waitActive(stakeTarget, 60*time.Second); err != nil {
+	if err := s.waitActive(stakeTarget, 120*time.Second); err != nil {
 		return fmt.Errorf("validator activation %s: %w", stakeTarget.name, err)
 	}
 	if err := s.deployContracts(); err != nil {
@@ -257,6 +269,45 @@ func (s *soakState) waitBalance(node *runnerNode, address string, san int64, tim
 	return fmt.Errorf("balance of %s did not reach %d SAN", address, san)
 }
 
+// waitStakeReady verifies on the specific node that will submit the stake
+// transaction that the node is healthy, has synced past genesis and sees the
+// target wallet balance. The seed's view alone is not sufficient because the
+// funding transaction may not have propagated to the joiner yet.
+func (s *soakState) waitStakeReady(node *runnerNode, address string, san int64, timeout time.Duration) error {
+	units, err := ledger.SanToUnits(san)
+	if err != nil {
+		return err
+	}
+	client := s.harness.Client(node.spec, false)
+	deadline := time.Now().Add(timeout)
+	lastHeight, lastBalance := int64(-1), int64(-1)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		health, healthErr := client.Health()
+		account, accountErr := client.Account(address)
+		switch {
+		case healthErr != nil:
+			lastErr = healthErr
+		case accountErr != nil:
+			lastErr = accountErr
+		default:
+			lastHeight = devnet.ToInt64(health["height"])
+			lastBalance = devnet.ToInt64(account["balance_units"])
+			status, _ := health["status"].(string)
+			if status == "ok" && lastHeight >= 1 && lastBalance >= units {
+				return nil
+			}
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	if lastErr != nil {
+		return fmt.Errorf("%s not ready for stake: %v (last height=%d balance=%d units, need %d)",
+			node.name, lastErr, lastHeight, lastBalance, units)
+	}
+	return fmt.Errorf("%s not ready for stake: height=%d balance=%d units (need height>=1 and %d units)",
+		node.name, lastHeight, lastBalance, units)
+}
+
 // deployContracts deploys the SANRC20 and key/value contracts from the seed
 // and waits until they are visible.
 func (s *soakState) deployContracts() error {
@@ -289,22 +340,36 @@ func (s *soakState) deployContracts() error {
 	return nil
 }
 
-// waitContract polls /contracts until the contract id is deployed.
+// waitContract polls /contracts until the contract id is visible on every
+// node, so the activity phase does not start with a joiner still missing it.
 func (s *soakState) waitContract(contractID string, timeout time.Duration) error {
-	client := s.harness.Client(s.nodes[0].spec, false)
 	deadline := time.Now().Add(timeout)
+	missing := []string{}
 	for time.Now().Before(deadline) {
-		contracts, err := client.Contracts()
-		if err == nil {
+		missing = missing[:0]
+		for _, node := range s.nodes {
+			contracts, err := s.harness.Client(node.spec, false).Contracts()
+			if err != nil {
+				missing = append(missing, node.name+": "+err.Error())
+				continue
+			}
+			found := false
 			for _, candidate := range contracts {
 				if candidate == contractID {
-					return nil
+					found = true
+					break
 				}
 			}
+			if !found {
+				missing = append(missing, node.name+": missing")
+			}
+		}
+		if len(missing) == 0 {
+			return nil
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
-	return fmt.Errorf("contract %s was not deployed", contractID)
+	return fmt.Errorf("contract %s was not visible on all nodes: %s", contractID, strings.Join(missing, ", "))
 }
 
 // contractDeployFields builds a contract deploy payload.

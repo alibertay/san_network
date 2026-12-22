@@ -105,6 +105,7 @@ func TestReportRendersExactAcceptanceFormat(t *testing.T) {
 		"partition recovery",
 		"fork convergence",
 		"SANVM execution",
+		"sansoak soak",
 		"LMDB persistence",
 		"state-root convergence",
 		"memory bounds",
@@ -126,6 +127,7 @@ func TestReportRendersExactAcceptanceFormat(t *testing.T) {
 		"[PASS] partition recovery\n" +
 		"[PASS] fork convergence\n" +
 		"[PASS] SANVM execution\n" +
+		"[PASS] sansoak soak\n" +
 		"[PASS] LMDB persistence\n" +
 		"[PASS] state-root convergence\n" +
 		"[PASS] memory bounds\n" +
@@ -209,6 +211,19 @@ func TestReportBlockedIsNeverAcceptable(t *testing.T) {
 	blocked.summarize(false)
 	if blocked.Blocked != 1 || blocked.Verdict != "FAIL" || blocked.ExitCode != 1 {
 		t.Fatalf("summarize(blocked) = %+v", blocked)
+	}
+}
+
+func TestSoakIsReportedAsSeparateCheck(t *testing.T) {
+	env := &environment{quick: true}
+	result := env.checkSoak()
+	if result.Name != "sansoak soak" || result.Status != statusSkip {
+		t.Fatalf("checkSoak(quick) = %+v", result)
+	}
+	failed := &environment{soak: checkResult{Status: statusFail, Detail: "setup failed: stake N1"}}
+	result = failed.checkSoak()
+	if result.Name != "sansoak soak" || result.Status != statusFail {
+		t.Fatalf("checkSoak(failure) = %+v", result)
 	}
 }
 
