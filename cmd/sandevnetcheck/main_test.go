@@ -2,8 +2,13 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func synthetic(results ...checkResult) report {
@@ -38,7 +43,7 @@ func TestReportFailureIsNeverAcceptable(t *testing.T) {
 		t.Fatal("exitCode(report with FAIL) = 0, want non-zero")
 	}
 	var out bytes.Buffer
-	failed.render(&out)
+	failed.render(&out, false)
 	rendered := out.String()
 	if !strings.Contains(rendered, "[FAIL] chain sync (timed out)") {
 		t.Fatalf("render does not show the failure:\n%s", rendered)
@@ -66,7 +71,7 @@ func TestReportSkipCountsOnlyInStrictMode(t *testing.T) {
 		t.Fatalf("exitCode(skip, strict) = %d, want 1", code)
 	}
 	var out bytes.Buffer
-	skipped.render(&out)
+	skipped.render(&out, false)
 	rendered := out.String()
 	if !strings.Contains(rendered, "[SKIP] LMDB persistence (gcc not found)") {
 		t.Fatalf("render does not show the skip reason:\n%s", rendered)
@@ -78,7 +83,7 @@ func TestReportSkipCountsOnlyInStrictMode(t *testing.T) {
 
 func TestReportRenderHeader(t *testing.T) {
 	var out bytes.Buffer
-	synthetic(checkResult{Name: "Go tests", Status: statusPass}).render(&out)
+	synthetic(checkResult{Name: "Go tests", Status: statusPass}).render(&out, false)
 	rendered := out.String()
 	if !strings.HasPrefix(rendered, reportTitle+"\n\n") {
 		t.Fatalf("report header = %q", rendered)
@@ -107,7 +112,7 @@ func TestReportRendersExactAcceptanceFormat(t *testing.T) {
 		results = append(results, checkResult{Name: name, Status: statusPass, Detail: "hidden"})
 	}
 	var out bytes.Buffer
-	synthetic(results...).render(&out)
+	synthetic(results...).render(&out, false)
 	want := reportTitle + "\n\n" +
 		"[PASS] Go tests\n" +
 		"[PASS] protocol parity\n" +
@@ -149,5 +154,134 @@ func TestTailKeepsLastLines(t *testing.T) {
 	output := "1\n2\n3\n4\n5\n"
 	if got := tail(output, 2); got != "4\n5" {
 		t.Fatalf("tail = %q, want the last two lines", got)
+	}
+}
+
+func TestReportStrictRenderAgreesWithExitCode(t *testing.T) {
+	skipped := synthetic(
+		checkResult{Name: "Go tests", Status: statusPass},
+		checkResult{Name: "LMDB persistence", Status: statusSkip, Detail: "--quick"},
+	)
+	if code := exitCode(skipped, true); code != 1 {
+		t.Fatalf("exitCode(strict skip) = %d, want 1", code)
+	}
+	var out bytes.Buffer
+	skipped.render(&out, true)
+	if !strings.Contains(out.String(), "RESULT: FAIL") {
+		t.Fatalf("strict render must not print PASS when the exit code is non-zero:\n%s", out.String())
+	}
+	skipped.summarize(true)
+	if skipped.Verdict != "FAIL" || skipped.ExitCode != 1 || skipped.Skips != 1 || skipped.Strict != true {
+		t.Fatalf("summarize(strict skip) = %+v", skipped)
+	}
+	encoded, err := json.Marshal(skipped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded["verdict"] != "FAIL" || decoded["exit_code"].(float64) != 1 || decoded["strict"] != true {
+		t.Fatalf("JSON aggregate disagrees with render/exit code: %s", encoded)
+	}
+}
+
+func TestReportBlockedIsNeverAcceptable(t *testing.T) {
+	blocked := synthetic(
+		checkResult{Name: "Go tests", Status: statusPass},
+		checkResult{Name: "LMDB persistence", Status: statusBlocked, Detail: "gcc not found"},
+	)
+	if blocked.ok(false) || blocked.ok(true) {
+		t.Fatal("BLOCKED must not be acceptable in either mode")
+	}
+	if code := exitCode(blocked, false); code == 0 {
+		t.Fatal("exitCode(BLOCKED) = 0, want non-zero")
+	}
+	var out bytes.Buffer
+	blocked.render(&out, false)
+	if !strings.Contains(out.String(), "[BLOCKED] LMDB persistence (gcc not found)") {
+		t.Fatalf("render does not show the blocked reason:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "RESULT: FAIL") {
+		t.Fatalf("render does not show RESULT: FAIL:\n%s", out.String())
+	}
+	blocked.summarize(false)
+	if blocked.Blocked != 1 || blocked.Verdict != "FAIL" || blocked.ExitCode != 1 {
+		t.Fatalf("summarize(blocked) = %+v", blocked)
+	}
+}
+
+func TestEmptyReportIsNotPass(t *testing.T) {
+	if synthetic().ok(false) || synthetic().ok(true) {
+		t.Fatal("a report with no check results must not pass")
+	}
+}
+
+func TestRunCheckRecoversPanicAsFailure(t *testing.T) {
+	result := runCheck(check{name: "panicking", run: func() checkResult {
+		panic("boom")
+	}})
+	if result.Status != statusFail || !strings.Contains(result.Detail, "boom") {
+		t.Fatalf("runCheck panic = %+v", result)
+	}
+}
+
+func TestRunCheckRejectsMissingStatus(t *testing.T) {
+	result := runCheck(check{name: "empty", run: func() checkResult { return checkResult{} }})
+	if result.Status != statusFail {
+		t.Fatalf("runCheck empty status = %+v", result)
+	}
+}
+
+func TestRunCommandOutcomes(t *testing.T) {
+	env := &environment{
+		root:           t.TempDir(),
+		commandTimeout: 5 * time.Second,
+		stdout:         io.Discard,
+		stderr:         io.Discard,
+	}
+	helper := func(mode string, timeout time.Duration) (string, int, error) {
+		env.commandTimeout = timeout
+		return env.runCommand("helper", []string{
+			"GO_WANT_HELPER_PROCESS=1",
+			"HELPER_MODE=" + mode,
+		}, os.Args[0], "-test.run=^TestHelperProcess$")
+	}
+
+	output, code, err := helper("ok", 5*time.Second)
+	if err != nil || code != 0 || !strings.Contains(output, "helper-ok") {
+		t.Fatalf("success: code=%d err=%v output=%q", code, err, output)
+	}
+	output, code, err = helper("exit3", 5*time.Second)
+	if err != nil || code != 3 || !strings.Contains(output, "helper-boom") {
+		t.Fatalf("nonzero: code=%d err=%v output=%q", code, err, output)
+	}
+	output, code, err = helper("sleep", 150*time.Millisecond)
+	if err == nil || code != -1 || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("timeout: code=%d err=%v output=%q", code, err, output)
+	}
+	_, code, err = env.runCommand("missing", nil, "san-definitely-missing-binary-xyz")
+	if err == nil || code != -1 {
+		t.Fatalf("exception: code=%d err=%v", code, err)
+	}
+}
+
+func TestHelperProcess(t *testing.T) {
+	if os.Getenv("GO_WANT_HELPER_PROCESS") != "1" {
+		return
+	}
+	switch os.Getenv("HELPER_MODE") {
+	case "ok":
+		fmt.Println("helper-ok")
+		os.Exit(0)
+	case "exit3":
+		fmt.Println("helper-boom")
+		os.Exit(3)
+	case "sleep":
+		time.Sleep(10 * time.Second)
+		os.Exit(0)
+	default:
+		os.Exit(2)
 	}
 }

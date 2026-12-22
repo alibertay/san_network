@@ -33,3 +33,25 @@ Statuses: TODO, IN_PROGRESS, BLOCKED, PASS, FAIL. PASS requires evidence; a bloc
   - SAN-010 Windows Python permission test: `tests/smoke_p2.py:51` (`os.stat(path).st_mode & 0o777`), `NodeIdentity.save` in `blockchain/identity.py` (POSIX `chmod` semantics).
 - **Reproduction commands for all findings:** Go/Python VM print repro via a small PENA contract (`f(){print("ready"); return 7} g(){x=f(); return x}`), `sansoak --nodes 5 --duration 120s --interval 1s`, `sandevnetcheck --strict`, direct `ContractManager` deploy with decimal ID `2^256` and `2^256-1`, and `python tests/smoke_p2.py` on Windows.
 - **Remaining risks / blockers:** LMDB/cgo unavailable on this Windows host (no gcc); Linux/WSL evidence for SAN-008/SAN-012/SAN-013 must be collected separately. The reported historical ~18.5k-case parity corpus is absent; only the in-repo differential generator and golden fixtures can be executed. Existing chain data untouched.
+
+## SAN-002 — Fix false PASS reporting (P0)
+
+- **Status:** PASS
+- **Baseline commit / tested commit:** `eacf4a7` / same working tree (committed below)
+- **Root cause:**
+  - `report.render` computed the verdict with `ok(false)` while `run` returned `exitCode(report, *strict)`, so `--strict` with a SKIP printed `RESULT: PASS` and exited 1 (review finding 4a).
+  - `runCommand` had no timeout and `exec.Command.Run` errors were not distinguished from hangs; a hung child could stall the run indefinitely.
+  - A panicking check could abort the whole process without a machine-readable result.
+  - `checkLMDBPersistence` treated skipped/missing required LMDB sub-runs as PASS details.
+  - `sane2eResult` trusted only exit code 0 and hardcoded `sane2e 6/6` without checking the actual summary.
+  - JSON output had no aggregate verdict/exit-code fields, so it could disagree with console output.
+  - `report.ok` accepted an empty result list.
+- **Changed files:** `cmd/sandevnetcheck/main.go`, `cmd/sandevnetcheck/main_test.go`.
+- **Regression tests:** `TestReportStrictRenderAgreesWithExitCode`, `TestReportBlockedIsNeverAcceptable`, `TestEmptyReportIsNotPass`, `TestRunCheckRecoversPanicAsFailure`, `TestRunCheckRejectsMissingStatus`, `TestRunCommandOutcomes` (success, nonzero exit, timeout, missing-binary exception via helper subprocess), existing report format/skip tests updated for strict-aware render.
+- **Commands and exit codes:**
+  - `go test ./cmd/sandevnetcheck -count=1 -v` → exit **0** (14 tests pass).
+  - `go run ./cmd/sandevnetcheck --quick` → exit **0**, 14 PASS + 1 SKIP (`--quick` LMDB), `RESULT: PASS`.
+- **Actual results / evidence paths:** `cmd/sandevnetcheck` self-tests above; quick acceptance log captured in this session (`san002_quick.log`). Statuses are now PASS/FAIL/SKIP/BLOCKED; BLOCKED and FAIL are never acceptable, `--strict` also rejects SKIP, and render/JSON/exit code derive from the same `verdict` decision. Command timeout is 30 minutes default.
+- **Compatibility impact:** none to consensus/storage/ABI; acceptance tooling only. Non-quick Windows runs now report `[BLOCKED] LMDB persistence` and `RESULT: FAIL`/exit 1 when gcc is absent instead of a false PASS.
+- **Remaining risks / blockers:** The 10-node convergence criterion, concurrent port allocation and health identity checks from review finding 4b/4c are tracked under SAN-011.
+- **Next task:** SAN-003.

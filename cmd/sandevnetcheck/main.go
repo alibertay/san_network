@@ -13,6 +13,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -21,6 +22,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,9 +35,10 @@ const reportTitle = "SAN PUBLIC DEVNET READINESS"
 type checkStatus string
 
 const (
-	statusPass checkStatus = "PASS"
-	statusFail checkStatus = "FAIL"
-	statusSkip checkStatus = "SKIP"
+	statusPass    checkStatus = "PASS"
+	statusFail    checkStatus = "FAIL"
+	statusSkip    checkStatus = "SKIP"
+	statusBlocked checkStatus = "BLOCKED"
 )
 
 type checkResult struct {
@@ -47,6 +51,12 @@ type checkResult struct {
 type report struct {
 	Title       string        `json:"title"`
 	GeneratedAt time.Time     `json:"generated_at"`
+	Strict      bool          `json:"strict"`
+	Verdict     string        `json:"verdict"`
+	ExitCode    int           `json:"exit_code"`
+	Failures    int           `json:"failures"`
+	Skips       int           `json:"skips"`
+	Blocked     int           `json:"blocked"`
 	Results     []checkResult `json:"results"`
 }
 
@@ -70,9 +80,24 @@ func (r report) skips() int {
 	return count
 }
 
-// ok reports whether the run is acceptable; strict counts skips as failures.
+func (r report) blocked() int {
+	count := 0
+	for _, result := range r.Results {
+		if result.Status == statusBlocked {
+			count++
+		}
+	}
+	return count
+}
+
+// ok reports whether the run is acceptable. A FAIL or BLOCKED result is never
+// acceptable; --strict additionally treats deliberate SKIP results as failures
+// so a release gate cannot be satisfied by an unexecuted required check.
 func (r report) ok(strict bool) bool {
-	if r.failures() > 0 {
+	if len(r.Results) == 0 {
+		return false
+	}
+	if r.failures() > 0 || r.blocked() > 0 {
 		return false
 	}
 	if strict && r.skips() > 0 {
@@ -88,7 +113,14 @@ func exitCode(r report, strict bool) int {
 	return 1
 }
 
-func (r report) render(w io.Writer) {
+func verdict(r report, strict bool) string {
+	if r.ok(strict) {
+		return "PASS"
+	}
+	return "FAIL"
+}
+
+func (r report) render(w io.Writer, strict bool) {
 	fmt.Fprintf(w, "%s\n\n", reportTitle)
 	for _, result := range r.Results {
 		switch result.Status {
@@ -103,20 +135,28 @@ func (r report) render(w io.Writer) {
 		}
 	}
 	fmt.Fprintln(w)
-	verdict := "PASS"
-	if !r.ok(false) {
-		verdict = "FAIL"
-	}
-	fmt.Fprintf(w, "RESULT: %s\n", verdict)
+	fmt.Fprintf(w, "RESULT: %s\n", verdict(r, strict))
+}
+
+// summarize fills the machine-readable aggregate fields from the per-check
+// results so JSON and console output are derived from the same decision.
+func (r *report) summarize(strict bool) {
+	r.Strict = strict
+	r.Failures = r.failures()
+	r.Skips = r.skips()
+	r.Blocked = r.blocked()
+	r.Verdict = verdict(*r, strict)
+	r.ExitCode = exitCode(*r, strict)
 }
 
 type environment struct {
-	root    string
-	temp    string
-	quick   bool
-	verbose bool
-	stdout  io.Writer
-	stderr  io.Writer
+	root           string
+	temp           string
+	quick          bool
+	verbose        bool
+	commandTimeout time.Duration
+	stdout         io.Writer
+	stderr         io.Writer
 
 	sane2e checkResult
 	soak   checkResult
@@ -126,6 +166,25 @@ type environment struct {
 type check struct {
 	name string
 	run  func() checkResult
+}
+
+func runCheck(current check) (result checkResult) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			result = checkResult{
+				Name:   current.name,
+				Status: statusFail,
+				Detail: fmt.Sprintf("check panicked: %v", recovered),
+			}
+		}
+	}()
+	result = current.run()
+	result.Name = current.name
+	if result.Status == "" {
+		result.Status = statusFail
+		result.Detail = "check returned no status"
+	}
+	return result
 }
 
 func main() {
@@ -172,7 +231,15 @@ Run the SAN public-devnet acceptance checks and print the readiness report.
 	}
 	defer os.RemoveAll(temp)
 
-	env := &environment{root: root, temp: temp, quick: *quick, verbose: *verbose, stdout: stdout, stderr: stderr}
+	env := &environment{
+		root:           root,
+		temp:           temp,
+		quick:          *quick,
+		verbose:        *verbose,
+		commandTimeout: 30 * time.Minute,
+		stdout:         stdout,
+		stderr:         stderr,
+	}
 	env.push("running acceptance checks from %s", root)
 
 	started := time.Now()
@@ -195,12 +262,12 @@ Run the SAN public-devnet acceptance checks and print the readiness report.
 	}
 	built := report{Title: reportTitle, GeneratedAt: time.Now().UTC()}
 	for _, current := range checks {
-		result := current.run()
-		result.Name = current.name
+		result := runCheck(current)
 		built.Results = append(built.Results, result)
 		fmt.Fprintf(stderr, "[check] %s: %s (%.1fs)\n", result.Status, result.Name, result.DurationSeconds)
 	}
 	built.GeneratedAt = time.Now().UTC()
+	built.summarize(*strict)
 
 	if *jsonOut {
 		encoded, err := json.MarshalIndent(built, "", "  ")
@@ -210,10 +277,10 @@ Run the SAN public-devnet acceptance checks and print the readiness report.
 		}
 		fmt.Fprintln(stdout, string(encoded))
 	} else {
-		built.render(stdout)
+		built.render(stdout, *strict)
 	}
 	env.push("total %.1fs", time.Since(started).Seconds())
-	return exitCode(built, *strict)
+	return built.ExitCode
 }
 
 func (e *environment) push(format string, args ...any) {
@@ -240,10 +307,21 @@ func findRepoRoot() (string, error) {
 }
 
 // runCommand runs one underlying command with the repository as working
-// directory and returns the combined output.
+// directory and returns the combined output. Every command is bounded by the
+// environment timeout so a hung child cannot stall the acceptance run or be
+// mistaken for a pass.
 func (e *environment) runCommand(name string, extraEnv []string, args ...string) (string, int, error) {
+	if len(args) == 0 {
+		return "", -1, fmt.Errorf("empty command")
+	}
+	timeout := e.commandTimeout
+	if timeout <= 0 {
+		timeout = 30 * time.Minute
+	}
 	e.push("running %s %s", name, strings.Join(args, " "))
-	command := exec.Command(args[0], args[1:]...)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	command := exec.CommandContext(ctx, args[0], args[1:]...)
 	command.Dir = e.root
 	command.Env = append(os.Environ(), extraEnv...)
 	var buffer bytes.Buffer
@@ -257,6 +335,9 @@ func (e *environment) runCommand(name string, extraEnv []string, args ...string)
 				fmt.Fprintf(e.stdout, "    | %s\n", line)
 			}
 		}
+	}
+	if ctx.Err() == context.DeadlineExceeded {
+		return output, -1, fmt.Errorf("command timed out after %s", timeout)
 	}
 	if err == nil {
 		return output, 0, nil
@@ -443,7 +524,11 @@ func (e *environment) lmdbAvailable() (bool, string) {
 
 func (e *environment) checkLMDBPersistence() checkResult {
 	if available, reason := e.lmdbAvailable(); !available {
-		return checkResult{Name: "LMDB persistence", Status: statusSkip, Detail: reason}
+		status := statusBlocked
+		if reason == "--quick" {
+			status = statusSkip
+		}
+		return checkResult{Name: "LMDB persistence", Status: status, Detail: reason}
 	}
 	extraEnv := []string{"CGO_ENABLED=1"}
 	runs := []struct{ pkg, run string }{
@@ -456,9 +541,11 @@ func (e *environment) checkLMDBPersistence() checkResult {
 	for _, current := range runs {
 		result := e.checkGoTest("LMDB persistence", current.pkg, current.run, extraEnv, "-tags", "lmdb")
 		if result.Status != statusPass {
+			// A required LMDB sub-run that matched no tests or was skipped is
+			// a failure, not a pass: missing evidence cannot satisfy the gate.
 			if result.Status == statusSkip {
-				details = append(details, result.Detail)
-				continue
+				result.Status = statusFail
+				result.Detail = "required LMDB tests did not run: " + result.Detail
 			}
 			result.Name = "LMDB persistence"
 			result.DurationSeconds = time.Since(started).Seconds()
@@ -539,6 +626,7 @@ func (e *environment) sane2eResult() checkResult {
 	started := time.Now()
 	output, code, err := e.runCommand("sane2e", nil, "go", "run", "./cmd/sane2e")
 	result := checkResult{Name: "sane2e", DurationSeconds: time.Since(started).Seconds()}
+	passed, failed := parseSane2ESummary(output)
 	switch {
 	case err != nil:
 		result.Status = statusFail
@@ -546,12 +634,28 @@ func (e *environment) sane2eResult() checkResult {
 	case code != 0:
 		result.Status = statusFail
 		result.Detail = tail(output, 10)
+	case passed != 6 || failed != 0:
+		result.Status = statusFail
+		result.Detail = fmt.Sprintf("sane2e summary reported %d passed, %d failed (expected 6 passed, 0 failed): %s",
+			passed, failed, tail(output, 6))
 	default:
 		result.Status = statusPass
 		result.Detail = "sane2e 6/6"
 	}
 	e.sane2e = result
 	return result
+}
+
+var sane2eSummary = regexp.MustCompile(`(?m)^(\d+) passed, (\d+) failed in `)
+
+func parseSane2ESummary(output string) (int, int) {
+	match := sane2eSummary.FindStringSubmatch(output)
+	if match == nil {
+		return -1, -1
+	}
+	passed, _ := strconv.Atoi(match[1])
+	failed, _ := strconv.Atoi(match[2])
+	return passed, failed
 }
 
 type soakCheck struct {
@@ -610,6 +714,7 @@ func (e *environment) soakResult() checkResult {
 			missing = append(missing, name)
 		}
 	}
+	sort.Strings(missing)
 	switch {
 	case code != 0:
 		result.Status = statusFail
