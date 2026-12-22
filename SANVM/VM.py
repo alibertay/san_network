@@ -4,7 +4,7 @@ import logging
 from SANVM.ContractManager import ContractManager
 from SANVM.gas import instruction_cost, payload_cost
 from SANVM.OpCode import OpCode
-from SANVM.Storage import Storage
+from SANVM.Storage import Storage, storage_key
 from utils import canonical
 
 logger = logging.getLogger(__name__)
@@ -510,7 +510,7 @@ class SANVirtualMachine:
         container = self.storage.get_var(dict_name)
 
         if isinstance(container, dict):
-            container[key_name] = value
+            container[storage_key(key_name)] = value
         elif isinstance(container, list):
             if not isinstance(key_name, int) or not (0 <= key_name <= len(container)):
                 raise VMError(f"{key_name} is an invalid index for {dict_name}")
@@ -536,7 +536,11 @@ class SANVirtualMachine:
         if isinstance(container, dict):
             # PENA contracts (e.g. token balances) rely on a 0 default for
             # missing keys, mirroring the language's untyped value model.
-            self._push(container.get(key_name, 0))
+            normalized = storage_key(key_name)
+            if normalized in container:
+                self._push(container[normalized])
+            else:
+                self._push(container.get(key_name, 0))
             return
 
         if isinstance(container, list):
@@ -593,7 +597,7 @@ class SANVirtualMachine:
 
         self._require(param_count + 1)
         params = [self.stack.pop() for _ in range(param_count)][::-1]
-        func_name = self.stack.pop()
+        func_name = storage_key(self.stack.pop())
         body_pc = self._read_target()
 
         self.storage.functions[func_name] = {
@@ -605,7 +609,7 @@ class SANVirtualMachine:
     def call_function(self):
         self._require(2)
         param_count = self.stack.pop()
-        func_name = self.stack.pop()
+        func_name = storage_key(self.stack.pop())
 
         if not isinstance(param_count, int) or param_count < 0:
             raise VMError(f"Invalid parameter count: {param_count!r}")

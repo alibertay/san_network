@@ -1,4 +1,24 @@
 import copy
+import math
+
+
+def storage_key(value) -> str:
+    """Mirror Go's StorageKey so both VMs use canonical string map keys."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if value is None:
+        return "<nil>"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "NaN"
+        if math.isinf(value):
+            return "+Inf" if value > 0 else "-Inf"
+        return format(value, "g")
+    return str(value)
 
 
 class Storage:
@@ -8,17 +28,18 @@ class Storage:
         self.contracts = {}
 
     def set_var(self, key, value):
-        self.data[key] = value
+        self.data[storage_key(key)] = value
 
     def get_var(self, key):
-        return self.data.get(key, 0)
+        return self.data.get(storage_key(key), 0)
 
     def delete_var(self, key):
+        key = storage_key(key)
         if key in self.data:
             del self.data[key]
 
     def has_var(self, key):
-        return key in self.data
+        return storage_key(key) in self.data
 
     def to_dict(self):
         """Deep, JSON-serializable snapshot of the storage.

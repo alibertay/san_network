@@ -1845,3 +1845,12 @@ def test_contract_deploy_boundary_and_raw_key_preservation():
         manager = ContractManager(Storage())
         manager.deploy_contract(valid, [])
         assert valid in manager.contracts
+
+def test_pena_dict_keys_normalize_to_canonical_strings():
+    from utils import canonical
+
+    vm = SANVirtualMachine(Storage(), verbose=False)
+    vm.run(PenaParser().parse('d := {}\nd[2] = "a"\nd[10] = "b"\nprint(d[2])\nprint(d[10])\n'))
+    assert vm.storage.data["d"] == {"2": "a", "10": "b"}
+    assert [entry["value"] for entry in vm.logs] == ["a", "b"]
+    assert canonical.dumps(vm.storage.data["d"]) == '{"10":"b","2":"a"}'
