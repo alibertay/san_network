@@ -15,20 +15,25 @@ class ContractManager:
 
     @staticmethod
     def is_256bit_or_smaller_str(value: str) -> bool:
-        # 2^256 = 115792089237316195423570985008687907853269984665640564039457584007913129639936
-        max_256_str = "115792089237316195423570985008687907853269984665640564039457584007913129639936"
+        # Largest unsigned 256-bit value: 2^256 - 1.
+        max_256_str = "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+
+        if not isinstance(value, str):
+            return False
 
         trimmed_value = value.lstrip("0")
 
         if not trimmed_value:
             return True
 
-        if len(trimmed_value) < len(max_256_str):
+        encoded = trimmed_value.encode("utf-8")
+        max_encoded = max_256_str.encode("ascii")
+
+        if len(encoded) < len(max_encoded):
             return True
-        elif len(trimmed_value) > len(max_256_str):
+        if len(encoded) > len(max_encoded):
             return False
-        else:
-            return trimmed_value < max_256_str
+        return encoded <= max_encoded
 
     def deploy_contract(self, contract_id, bytecode, gas_limit=None):
         # Lazy import: SANVM.VM imports this module at import time.

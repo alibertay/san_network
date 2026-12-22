@@ -1798,3 +1798,50 @@ def test_sanrc721_python_onchain_receipt_return_value_and_state():
     assert failed["return_value"] == 0
     assert failed["logs"][-1]["value"].endswith("NOT_AUTHORIZED")
     assert node.query_contract("sanrc721", "ownerOf", [1]) == "bob"
+
+# ---------------------------------------------------------------------- #
+# Contract identifier 256-bit boundary (Go/Python parity)
+# ---------------------------------------------------------------------- #
+
+MAX_UINT256 = "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+OVERFLOW_UINT256 = "115792089237316195423570985008687907853269984665640564039457584007913129639936"
+ABOVE_UINT256 = "115792089237316195423570985008687907853269984665640564039457584007913129639937"
+
+
+def test_contract_id_boundary_matches_256_bit_limit():
+    cases = [
+        ("0", True),
+        ("000000", True),
+        ("123", True),
+        ("sanrc721", True),
+        ("000sanrc721", True),
+        ("9" * 77, True),
+        ("9" * 78, False),
+        (MAX_UINT256, True),
+        ("000" + MAX_UINT256, True),
+        (OVERFLOW_UINT256, False),
+        (ABOVE_UINT256, False),
+        ("000" + OVERFLOW_UINT256, False),
+        ("é" * 38, True),
+        ("é" * 39, False),
+    ]
+    for value, expected in cases:
+        assert ContractManager.is_256bit_or_smaller_str(value) is expected, value
+    assert ContractManager.is_256bit_or_smaller_str(7) is False
+    assert ContractManager.is_256bit_or_smaller_str(None) is False
+
+
+def test_contract_deploy_boundary_and_raw_key_preservation():
+    manager = ContractManager(Storage())
+    manager.deploy_contract("000123", [])
+    assert "000123" in manager.contracts
+    assert "123" not in manager.contracts
+
+    for invalid in ("", OVERFLOW_UINT256, ABOVE_UINT256, "é" * 39):
+        manager = ContractManager(Storage())
+        with pytest.raises(ValueError):
+            manager.deploy_contract(invalid, [])
+    for valid in ("0", "0000", "token", MAX_UINT256, "000" + MAX_UINT256, "é" * 38):
+        manager = ContractManager(Storage())
+        manager.deploy_contract(valid, [])
+        assert valid in manager.contracts

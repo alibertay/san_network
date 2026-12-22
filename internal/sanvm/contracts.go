@@ -17,9 +17,12 @@ func NewContractManager(storage *Storage) *ContractManager {
 	return &ContractManager{Storage: storage, LastLogs: []map[string]any{}}
 }
 
-// Is256BitOrSmallerStr reports whether the decimal string fits in 256 bits.
+// Is256BitOrSmallerStr reports whether the contract identifier fits the
+// protocol's 256-bit boundary. The upper bound is the largest unsigned 256-bit
+// value (2^256-1); identifiers are compared as UTF-8 bytes so Go and Python
+// agree for non-ASCII strings as well as decimal text.
 func Is256BitOrSmallerStr(value string) bool {
-	const max256 = "115792089237316195423570985008687907853269984665640564039457584007913129639936"
+	const max256 = "115792089237316195423570985008687907853269984665640564039457584007913129639935"
 	trimmed := value
 	for len(trimmed) > 0 && trimmed[0] == '0' {
 		trimmed = trimmed[1:]

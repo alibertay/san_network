@@ -108,3 +108,20 @@ Statuses: TODO, IN_PROGRESS, BLOCKED, PASS, FAIL. PASS requires evidence; a bloc
 - **Compatibility impact:** receipt schema gains an optional `return_value` field for contract `run` receipts (absent for transfer/raw-bytecode/deploy/failed receipts); persisted receipt bytes change for new blocks only and receipts are not part of block hashes/state roots. Existing APIs remain backward compatible; contract ABI unchanged.
 - **Remaining risks / blockers:** explicit cross-VM differential comparison of contract calls is added in SAN-007. Old SANRC721 deployments compiled before SAN-004 remain affected unless redeployed.
 - **Next task:** SAN-006.
+
+## SAN-006 — Contract identifier boundary parity (P0)
+
+- **Status:** PASS
+- **Baseline commit / tested commit:** `d1499f3` / working tree below
+- **Root cause:** both validators defined the boundary string as `2^256` (…639936); Go used `trimmed <= max256` (acceptance of `2^256`) while Python used `trimmed < max256` (rejection). The correct unsigned 256-bit maximum is `2^256 - 1` (…639935). Python also measured `len(str)` in Unicode code points while Go measured UTF-8 byte length, so non-ASCII identifiers could diverge at the length boundary.
+- **Function/ABI analysis:** contract IDs are opaque string keys in `Storage.Contracts` (existing valid IDs include `token`, `kv`, `sanrc20`, `sanrc721`, `hello_contract`), not strictly decimal numbers, so enforcing decimal-only syntax would break existing valid IDs. The chosen consensus rule preserves existing valid strings, fixes the upper bound to `2^256-1`, trims leading ASCII `0` only for the range check without altering the stored key, and compares UTF-8 bytes in both implementations (Python now encodes to UTF-8; Go already compares bytes). Decimal-only validation remains an alternative that would require explicit approval because it is breaking.
+- **Changed files:** `internal/sanvm/contracts.go`, `SANVM/ContractManager.py`, `internal/sanvm/contracts_id_test.go` (new), `internal/parity/contract_id_parity_test.go` (new), `tests/test_units.py`.
+- **Regression tests:** Go `TestContractIDBoundaryTable` (empty/zero/leading zeros/legacy names/77–78 digits/max/max+1/max+2/leading-zero overflow/UTF-8 byte boundary), `TestContractIDDeployBoundaryAndRawKeyPreservation`; Python `test_contract_id_boundary_matches_256_bit_limit`, `test_contract_deploy_boundary_and_raw_key_preservation`; cross-VM `TestContractIDBoundaryGoPythonParity` compares accept/reject decisions and canonical bytes for all cases by invoking the Python reference.
+- **Commands and exit codes:**
+  - `go test ./internal/sanvm -run TestContractID -count=1 -v` → exit **0** (18 subtests/tests).
+  - `pytest tests/test_units.py -k 'contract_id_boundary or contract_deploy_boundary' -q` → exit **0**.
+  - `go test ./internal/parity -run TestContractIDBoundaryGoPythonParity -count=1 -v` → exit **0** (15 parity cases incl. unicode and canonical bytes).
+- **Actual results / evidence paths:** logs copied to `docs/devnet-evidence/SAN-006-*.log`; `2^256-1` accepted by both, `2^256` and `2^256+1` rejected by both, legacy named IDs accepted and stored verbatim (no truncation/normalization); canonical bytes identical for all accepted cases.
+- **Compatibility impact:** Go now rejects the single identifier exactly equal to `2^256` that it previously accepted (aligning with Python); IDs that were valid in Python but had 78 UTF-8 bytes via multibyte characters are now rejected consistently with Go. No previously valid ASCII identifiers are rejected and stored keys are unchanged.
+- **Remaining risks / blockers:** if the protocol later specifies decimal-only contract IDs (rejecting names like `sanrc721`), that is a breaking migration requiring approval; documented here.
+- **Next task:** SAN-007.
